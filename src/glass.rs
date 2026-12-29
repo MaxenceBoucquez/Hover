@@ -110,7 +110,7 @@ pub fn install(ui: &Player, smoke: bool) -> slint::Timer {
                 }
             }
             let over = if smoke {
-                (2200..7400).contains(&start.elapsed().as_millis())
+                (2200..7750).contains(&start.elapsed().as_millis())
             } else {
                 unsafe { WindowFromPoint(pt) == hwnd }
             };

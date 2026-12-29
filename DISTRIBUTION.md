@@ -1,4 +1,4 @@
-# Packaging SpotiPlayer for Windows
+# Packaging Hover for Windows
 
 The repository ships source code. The MSIX manifest uses a provisional identity and the package is unsigned. Do not distribute a test package as a trusted installer.
 

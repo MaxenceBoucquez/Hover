@@ -21,7 +21,21 @@ pub fn open(url: &str) -> Result<()> {
     Ok(())
 }
 fn path() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("SpotiPlayer/session")
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Hover/session")
+}
+// Keep existing Windows sessions when upgrading from the former app name.
+pub fn migrate_session() {
+    let dir = path().parent().unwrap().to_path_buf();
+    let old = dir.with_file_name("SpotiPlayer");
+    if !old.is_dir() || fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for file in ["session", "session.v5"] {
+        let target = dir.join(file);
+        if !target.exists() {
+            let _ = fs::rename(old.join(file), target);
+        }
+    }
 }
 fn protect(bytes: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
@@ -115,7 +129,7 @@ fn authorize(id: &str, verifier: &str) -> Result<String> {
         let Some(code) = callback(&String::from_utf8_lossy(&buf[..n]), &state) else {
             continue;
         };
-        let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nVous pouvez retourner dans SpotiPlayer.");
+        let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nVous pouvez retourner dans Hover.");
         if code.is_empty() {
             return Err("Accès refusé".into());
         }

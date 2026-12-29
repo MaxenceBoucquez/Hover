@@ -13,8 +13,8 @@ try {
     New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
     Copy-Item -LiteralPath 'packaging/AppxManifest.xml' -Destination $stage.FullName
     Copy-Item -LiteralPath 'packaging/Assets' -Destination $stage.FullName -Recurse
-    Copy-Item -LiteralPath "target/$profile/spotiplayer.exe" -Destination (Join-Path $stage.FullName 'SpotiPlayer.exe')
-    $out = "dist/SpotiPlayer-$profile-unsigned.msix"
+    Copy-Item -LiteralPath "target/$profile/hover.exe" -Destination (Join-Path $stage.FullName 'Hover.exe')
+    $out = "dist/Hover-$profile-unsigned.msix"
     & $sdk.FullName pack /o /d $stage.FullName /p $out
     if ($LASTEXITCODE) { throw 'MSIX packaging failed' }
     Get-FileHash -Algorithm SHA256 $out

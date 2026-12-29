@@ -54,7 +54,7 @@ export component Player inherits Window {
     width: 560px; height: 378px + root.extension * 1px;
     background: transparent;
     no-frame: true;
-    always-on-top: true; title: "SpotiPlayer";
+    always-on-top: true; title: "Hover";
     default-font-family: "Segoe UI";
     in property <image> cover;
     in property <image> haze;
@@ -128,7 +128,7 @@ export component Player inherits Window {
                 border-radius: 90px; border-width: 1px; border-color: #ffffff30;
 
             }
-            Text { y: 90px; text: "SpotiPlayer"; font-size: 26px; font-weight: 700; color: white; horizontal-alignment: center; width: parent.width; }
+            Text { y: 90px; text: "Hover"; font-size: 26px; font-weight: 700; color: white; horizontal-alignment: center; width: parent.width; }
         }
         if root.song != "": Rectangle {
             y: 0px; height: 378px; width: 248px;

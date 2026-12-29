@@ -16,7 +16,7 @@ use windows_sys::{
 
 const EVENT: u32 = WM_APP + 178;
 const KEY: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: *const u16 = w!("SpotiPlayer");
+const NAME: *const u16 = w!("Hover");
 static RESTART: AtomicU32 = AtomicU32::new(0);
 
 fn packaged() -> bool {
@@ -25,7 +25,7 @@ fn packaged() -> bool {
 }
 fn startup(change: Option<bool>) -> Result<bool, ()> {
     if packaged() {
-        let task = StartupTask::GetAsync(&windows::core::HSTRING::from("SpotiPlayerStartup"))
+        let task = StartupTask::GetAsync(&windows::core::HSTRING::from("HoverStartup"))
             .map_err(|_| ())?
             .join()
             .map_err(|_| ())?;
@@ -105,7 +105,7 @@ fn data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
         hIcon: icon,
         ..Default::default()
     };
-    for (out, ch) in d.szTip.iter_mut().zip("SpotiPlayer".encode_utf16()) {
+    for (out, ch) in d.szTip.iter_mut().zip("Hover".encode_utf16()) {
         *out = ch;
     }
     d
@@ -143,7 +143,7 @@ fn menu(hwnd: HWND) {
         };
         AppendMenuW(menu, MF_STRING | state, 2, w!("Lancer au démarrage"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, 3, w!("Quitter SpotiPlayer"));
+        AppendMenuW(menu, MF_STRING, 3, w!("Quitter Hover"));
         let mut cursor = POINT::default();
         GetCursorPos(&mut cursor);
         // A visible foreground owner lets Windows dismiss the popup on an outside click.

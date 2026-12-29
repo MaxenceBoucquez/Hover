@@ -1592,6 +1592,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hover"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "image",
+ "raw-window-handle",
+ "serde_json",
+ "sha2",
+ "slint",
+ "ureq",
+ "url",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3993,23 +4010,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
 dependencies = [
  "bitflags 2.13.3",
-]
-
-[[package]]
-name = "spotiplayer"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.3.4",
- "image",
- "raw-window-handle",
- "serde_json",
- "sha2",
- "slint",
- "ureq",
- "url",
- "windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

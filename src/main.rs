@@ -153,7 +153,7 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
             p.set_track(i.to_string().into());
             p.set_favorite(likes[i] as i32);
             p.set_song(demo_name(i).into());
-            p.set_artist("SpotiPlayer · Démo".into());
+            p.set_artist("Hover · Démo".into());
             p.set_playing(on);
             p.set_progress(seconds as f32 / 220.);
         });
@@ -188,7 +188,7 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
                             let n = (i + k) % 3;
                             Song {
                                 title: demo_name(n).into(),
-                                artist: "SpotiPlayer · Démo".into(),
+                                artist: "Hover · Démo".into(),
                                 uri: n.to_string(),
                                 key: format!("demo:{n}"),
                             }
@@ -718,6 +718,9 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let demo = std::env::args().any(|a| a == "--demo");
+    if !demo {
+        auth::migrate_session();
+    }
     if std::env::args().any(|a| a == "--logout") {
         auth::forget();
         return Ok(());
@@ -879,8 +882,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         let weak = ui.as_weak();
         for ms in [4100, 4900, 5000, 5170, 5270, 5450, 5550, 5720, 6840] {
+            // Let the queue finish its 260 ms entrance before drag testing.
+            let delay = if ms >= 5000 { ms + 350 } else { ms };
             let test = weak.clone();
-            slint::Timer::single_shot(Duration::from_millis(ms), move || {
+            slint::Timer::single_shot(Duration::from_millis(delay), move || {
                 use slint::Model;
                 use slint::platform::{PointerEventButton, WindowEvent};
                 let p = test.unwrap();
@@ -1044,7 +1049,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (i, x) in [124., 169., 79., 124., 0.].into_iter().enumerate() {
             let weak = weak.clone();
             slint::Timer::single_shot(
-                Duration::from_millis(4000 + i as u64 * 600 + if i >= 2 { 750 } else { 0 }),
+                Duration::from_millis(4000 + i as u64 * 600 + if i >= 2 { 1100 } else { 0 }),
                 move || {
                     use slint::platform::{PointerEventButton, WindowEvent};
                     let p = weak.unwrap();
