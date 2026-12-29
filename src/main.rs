@@ -1,6 +1,7 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod auth;
 mod glass;
+#[cfg(windows)]
 mod tray;
 mod virtual_queue;
 use serde_json::Value;
@@ -11,9 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 use virtual_queue::VirtualQueue;
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
 slint::slint! { export { Player } from "src/player.slint"; }
 
+#[cfg(windows)]
 fn destination(ui: &Player, top: bool) -> PhysicalPosition {
     let mut r = RECT::default();
     if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut r as *mut RECT).cast(), 0) } == 0 {
@@ -29,6 +32,7 @@ fn destination(ui: &Player, top: bool) -> PhysicalPosition {
         },
     )
 }
+#[cfg(windows)]
 fn dock(ui: &Player, top: bool) {
     ui.window().set_position(destination(ui, top));
 }
@@ -45,6 +49,7 @@ fn album_link(item: &Value) -> String {
     }
 }
 fn open_album(link: &str) {
+    #[cfg(windows)]
     if let Some(id) = link.strip_prefix("https://open.spotify.com/album/")
         && id.len() == 22
         && id.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -718,6 +723,7 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let demo = std::env::args().any(|a| a == "--demo");
+    #[cfg(windows)]
     if !demo {
         auth::migrate_session();
     }
@@ -731,7 +737,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_client(id.into());
         ui.set_busy(true);
         ui.set_status("Reconnexion…".into());
-    } else if !demo && let Some(id) = auth::legacy_id() {
+    }
+    #[cfg(windows)]
+    if !demo
+        && !ui.get_busy()
+        && let Some(id) = auth::legacy_id()
+    {
         ui.set_client(id.into());
         ui.set_status("Reconnecte Spotify pour activer les titres likés.".into());
     }
@@ -1108,7 +1119,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     }
+    if demo && std::env::args().any(|a| a == "--launch-test") {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_secs(4), move || {
+            assert!(!weak.unwrap().get_song().is_empty());
+            slint::quit_event_loop().unwrap();
+        });
+    }
+    ui.set_portable(!cfg!(windows));
     ui.show()?;
+    #[cfg(windows)]
     dock(&ui, false);
     let _hover = glass::install(&ui, smoke);
     slint::run_event_loop()?;

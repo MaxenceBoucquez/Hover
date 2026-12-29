@@ -11,19 +11,23 @@ use std::{
     time::{Duration, Instant},
 };
 use url::Url;
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const REDIRECT: &str = "http://127.0.0.1:43821/callback";
+#[cfg(windows)]
 pub fn open(url: &str) -> Result<()> {
     std::process::Command::new("rundll32.exe")
         .args(["url.dll,FileProtocolHandler", url])
         .spawn()?;
     Ok(())
 }
+#[cfg(windows)]
 fn path() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Hover/session")
 }
 // Keep existing Windows sessions when upgrading from the former app name.
+#[cfg(windows)]
 pub fn migrate_session() {
     let dir = path().parent().unwrap().to_path_buf();
     let old = dir.with_file_name("SpotiPlayer");
@@ -37,6 +41,7 @@ pub fn migrate_session() {
         }
     }
 }
+#[cfg(windows)]
 fn protect(bytes: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into()?,
@@ -57,18 +62,21 @@ fn protect(bytes: &mut [u8], encrypt: bool) -> Result<Vec<u8>> {
         Ok(result)
     }
 }
+#[cfg(windows)]
 pub fn legacy_id() -> Option<String> {
     let bytes = protect(&mut fs::read(path()).ok()?, false).ok()?;
     serde_json::from_slice::<(String, String)>(&bytes)
         .ok()
         .map(|pair| pair.0)
 }
+#[cfg(windows)]
 pub fn load() -> Result<(String, String)> {
     Ok(serde_json::from_slice(&protect(
         &mut fs::read(path().with_extension("v5"))?,
         false,
     )?)?)
 }
+#[cfg(windows)]
 pub fn forget() {
     let _ = fs::remove_file(path());
     let _ = fs::remove_file(path().with_extension("v5"));
@@ -165,11 +173,21 @@ pub fn token(http: &ureq::Agent, id: &str, refresh: &mut String) -> Result<Strin
     let access = data["access_token"].as_str().ok_or("Token absent")?;
     if let Some(new) = data["refresh_token"].as_str() {
         *refresh = new.to_owned();
+        #[cfg(windows)]
         fs::create_dir_all(path().parent().unwrap())?;
+        #[cfg(windows)]
         fs::write(
             path().with_extension("v5"),
             protect(&mut serde_json::to_vec(&(id, refresh))?, true)?,
         )?;
+    }
+    #[cfg(not(windows))]
+    if data["refresh_token"].is_string() {
+        let session = serde_json::to_string(&(id, refresh))?;
+        // Never fall back to plaintext if no desktop vault is unlocked.
+        if vault().and_then(|v| v.set_password(&session)).is_err() {
+            eprintln!("No credential store available. Session is memory-only.");
+        }
     }
     Ok(access.to_owned())
 }
@@ -181,4 +199,32 @@ fn validate_callback() {
     );
     assert!(callback("GET /callback?code=ok&state=b HTTP/1.1", "a").is_none());
     assert!(callback("GET /other?code=ok&state=a HTTP/1.1", "a").is_none());
+}
+
+#[cfg(not(windows))]
+fn vault() -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new("com.maxenceboucquez.hover", "spotify")
+}
+#[cfg(not(windows))]
+pub fn load() -> Result<(String, String)> {
+    Ok(serde_json::from_str(&vault()?.get_password()?)?)
+}
+#[cfg(not(windows))]
+pub fn forget() {
+    if let Ok(v) = vault() {
+        let _ = v.delete_credential();
+    }
+}
+#[cfg(not(windows))]
+pub fn open(url: &str) -> Result<()> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(url).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }

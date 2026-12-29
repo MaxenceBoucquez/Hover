@@ -26,7 +26,7 @@ component Marquee inherits Rectangle {
 }
 
 component Control inherits Rectangle {
-    in property <string> glyph;
+
     in property <bool> major;
     callback tap(); callback turn(length);
     in property <bool> active;
@@ -38,20 +38,16 @@ component Control inherits Rectangle {
     border-color: transparent;
     background: touch.pressed ? #ffffff52 : touch.has-hover ? #ffffff38 : major ? #ffffff20 : transparent;
     animate background { duration: 110ms; }
-    if root.glyph == "": Image {
+    Image {
         width: 19px; height: 19px; source: root.symbol; colorize: root.active ? #1ed760 : #ffffffdc;
     }
     if root.active: Rectangle { width: 4px; height: 4px; y: 37px; border-radius: 2px; background: #1ed760; }
-    Text {
-        text: root.glyph; color: white; font-family: "Segoe Fluent Icons";
-        font-size: root.major ? 21px : 16px;
-        horizontal-alignment: center; vertical-alignment: center;
-    }
     touch := TouchArea { scroll-event(e) => { root.turn(e.delta-y); return accept; } mouse-cursor: pointer; clicked => { root.tap(); } }
 }
 
 export component Player inherits Window {
-    width: 560px; height: 378px + root.extension * 1px;
+    in property <bool> portable;
+    width: portable && !panel-visible ? 248px : 560px; height: (portable ? 68px + 310px * reveal : 378px) + root.extension * 1px;
     background: transparent;
     no-frame: true;
     always-on-top: true; title: "Hover";
@@ -116,7 +112,7 @@ export component Player inherits Window {
     callback move-by(float,float);
     Rectangle {
         height: 68px + 310px * root.reveal + root.extension * 1px;
-        width: 248px - root.ribbon * 210px; x: (!root.panel-right ? 312px : 0px) + (248px - self.width)/2;
+        width: 248px - root.ribbon * 210px; x: (!root.panel-right && (!root.portable || root.panel-visible) ? 312px : 0px) + (248px - self.width)/2;
         y: root.top ? 0px : root.height - self.height;
         border-radius: 21px; clip: true;
         background: @linear-gradient(145deg, root.tone.brighter(0.7),root.tone 55%,root.tone.darker(0.62));
@@ -200,12 +196,11 @@ export component Player inherits Window {
                 background: heart.has-hover ? #ffffff22 : transparent;
                 accessible-role: button;
                 accessible-label: root.favorite == 1 ? "Retirer des titres likés" : "Ajouter aux titres likés";
-                Text {
-                    text: root.favorite < 0 ? "…" : root.favorite == 1 ? "\u{EB52}" : "\u{EB51}";
-                    font-family: "Segoe Fluent Icons"; font-size: heart.pressed ? 15px : heart.has-hover ? 21px : 19px;
-                    color: root.favorite == 1 ? #1ed760 : white;
-                    animate color { duration: 150ms; }
-                    horizontal-alignment: center; vertical-alignment: center;
+                if root.favorite < 0: Text {text: "…"; color: white; horizontal-alignment: center; vertical-alignment: center;}
+                if root.favorite >= 0: Image {
+                    source: root.favorite == 1 ? @image-url("liked.svg") : @image-url("heart.svg");
+                    width: heart.pressed ? 16px : heart.has-hover ? 22px : 20px; height: self.width;
+                    colorize: root.favorite == 1 ? #1ed760 : white;
                 }
                 heart := TouchArea {
                     enabled: root.favorite >= 0 && !root.moving;
@@ -253,9 +248,9 @@ export component Player inherits Window {
                     turn(d) => { root.scroll(d); }
                     tap => { root.shuffled = !root.shuffled; root.action(root.shuffled ? "shuffle?state=true" : "shuffle?state=false"); }
                 }
-                Control { turn(d) => { root.scroll(d); } glyph: "\u{E892}"; tap => {root.action("previous");} }
-                Control { turn(d) => { root.scroll(d); } major: true; glyph: root.playing ? "\u{E769}" : "\u{E768}"; tap => {root.action(root.playing ? "pause" : "play");} }
-                Control { turn(d) => { root.scroll(d); } glyph: "\u{E893}"; tap => {root.action("next");} }
+                Control { turn(d) => { root.scroll(d); } symbol: @image-url("previous.svg"); tap => {root.action("previous");} }
+                Control { turn(d) => { root.scroll(d); } major: true; symbol: root.playing ? @image-url("pause.svg") : @image-url("play.svg"); tap => {root.action(root.playing ? "pause" : "play");} }
+                Control { turn(d) => { root.scroll(d); } symbol: @image-url("next.svg"); tap => {root.action("next");} }
                 Control {
                     accessible-role: button; accessible-label: root.looping == "track" ? "Répéter le titre" : root.looping == "context" ? "Répéter tout" : "Répétition désactivée";
                     symbol: root.looping == "track" ? @image-url("one.svg") : @image-url("repeat.svg");

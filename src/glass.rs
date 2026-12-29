@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::*};
 
 // Blend increasingly soft samples of the lower part of the artwork.
@@ -29,6 +31,7 @@ pub fn haze(pic: &image::RgbImage) -> image::RgbaImage {
     })
 }
 
+#[cfg(windows)]
 pub fn install(ui: &Player, smoke: bool) -> slint::Timer {
     let weak = ui.as_weak();
     let timer = slint::Timer::default();
@@ -271,4 +274,133 @@ fn ribbon_returns_to_rest() {
     }
     let (a, b, w) = stretch(0.5);
     assert!(a - b > 0.5 && w > 0.95);
+}
+
+#[cfg(not(windows))]
+pub fn install(ui: &Player, _smoke: bool) -> slint::Timer {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    use std::{cell::Cell, rc::Rc};
+    let inside = Rc::new(Cell::new(false));
+    let event_inside = inside.clone();
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |window, event| {
+        match event {
+            WindowEvent::CursorEntered { .. } => event_inside.set(true),
+            WindowEvent::CursorLeft { .. } => event_inside.set(false),
+            WindowEvent::CursorMoved { position, .. } => {
+                event_inside.set(true);
+                if let Some(p) = weak.upgrade() {
+                    p.set_light(
+                        (position.x as f32 / window.scale_factor()
+                            - if p.get_panel_visible() && !p.get_panel_right() {
+                                312.
+                            } else {
+                                0.
+                            })
+                        .clamp(0., 248.),
+                    );
+                }
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+    let weak = ui.as_weak();
+    let timer = slint::Timer::default();
+    let mut last = Instant::now();
+    let mut phase = 1f32;
+    let mut leave = None;
+    let mut anchor = None;
+    let mut flight = None;
+    let mut initial = true;
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(16),
+        move || {
+            let Some(p) = weak.upgrade() else { return };
+            let w = p.window();
+            let scale = w.scale_factor();
+            let now = Instant::now();
+            let dt = (now - last).as_secs_f32();
+            last = now;
+            if initial || p.get_moving() || !p.get_panel_visible() {
+                if let Some(Some(m)) = w.with_winit_window(|win| win.current_monitor()) {
+                    let origin = m.position();
+                    let size = m.size();
+                    if initial {
+                        w.set_position(PhysicalPosition::new(
+                            origin.x + size.width as i32 - (266. * scale) as i32,
+                            origin.y + size.height as i32 - (448. * scale) as i32,
+                        ));
+                        initial = false;
+                    }
+                    if !p.get_panel_visible() {
+                        p.set_panel_right(w.position().x - origin.x < (312. * scale) as i32);
+                    }
+                    if p.get_moving() {
+                        let (begin, from, to) = *flight.get_or_insert_with(|| {
+                            (
+                                now,
+                                w.position(),
+                                PhysicalPosition::new(
+                                    origin.x + size.width as i32 - (266. * scale) as i32,
+                                    if p.get_top() {
+                                        origin.y + size.height as i32 - (448. * scale) as i32
+                                    } else {
+                                        origin.y + (52. * scale) as i32
+                                    },
+                                ),
+                            )
+                        });
+                        let t = ((now - begin).as_secs_f32() / 0.3).min(1.);
+                        let (head, tail, ribbon) = stretch(t);
+                        let dy = (to.y - from.y) as f32;
+                        p.set_ribbon(ribbon);
+                        p.set_extension(dy.abs() * (head - tail) / scale);
+                        w.set_position(PhysicalPosition::new(
+                            from.x + ((to.x - from.x) as f32 * head) as i32,
+                            from.y + (dy * if dy < 0. { head } else { tail }) as i32,
+                        ));
+                        if t >= 1. {
+                            flight = None;
+                            p.set_top(!p.get_top());
+                            p.set_moving(false);
+                        }
+                        anchor = None;
+                        return;
+                    }
+                } else if p.get_moving() {
+                    p.set_moving(false);
+                }
+            }
+            if p.get_setup() || inside.get() || p.get_dragging() {
+                leave = None;
+                phase = (phase + dt / 0.36).min(1.);
+            } else if leave.get_or_insert(now).elapsed() > Duration::from_millis(240) {
+                phase = (phase - dt / 0.31).max(0.);
+            }
+            let reveal = 1. - (1. - phase).powi(4) * (1. + 4. * phase);
+            let x = if p.get_panel_visible() && !p.get_panel_right() {
+                (312. * scale).round() as i32
+            } else {
+                0
+            };
+            let y = if p.get_top() {
+                0
+            } else {
+                (310. * (1. - reveal) * scale).round() as i32
+            };
+            if let Some((old_x, old_y)) = anchor
+                && (x, y) != (old_x, old_y)
+            {
+                let pos = w.position();
+                w.set_position(PhysicalPosition::new(pos.x + old_x - x, pos.y + y - old_y));
+            }
+            anchor = Some((x, y));
+            if p.get_reveal() != reveal {
+                p.set_reveal(reveal);
+            }
+        },
+    );
+    timer
 }
