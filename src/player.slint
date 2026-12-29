@@ -1,0 +1,391 @@
+import { LineEdit } from "std-widgets.slint";
+
+export struct Entry { original: int, title: string, artist: string, uri: string, art: image, key: string }
+component Marquee inherits Rectangle {
+    in property <string> label;
+    in property <length> size;
+    in property <bool> visible-title;
+    clip: true;
+    property <length> excess: max(0px, caption.width - self.width);
+    property <length> travel: -32px;
+    changed label => { travel = -32px; }
+    changed visible-title => { travel = -32px; }
+    Timer {
+        interval: 30ms;
+        running: root.visible-title && root.excess > 0px;
+        triggered => {
+            root.travel += 1px;
+            if root.travel > root.excess * 2 + 32px { root.travel = -32px; }
+        }
+    }
+    caption := Text {
+        text: root.label; font-size: root.size; font-weight: 700; color: white;
+        width: self.preferred-width; wrap: no-wrap;
+        x: -clamp(min(root.travel, root.excess * 2 + 32px - root.travel), 0px, root.excess);
+    }
+}
+
+component Control inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> major;
+    callback tap(); callback turn(length);
+    in property <bool> active;
+    in property <image> symbol;
+    width: major ? 46px : 40px;
+    height: 46px;
+    border-radius: self.width / 2;
+    border-width: 1px;
+    border-color: transparent;
+    background: touch.pressed ? #ffffff52 : touch.has-hover ? #ffffff38 : major ? #ffffff20 : transparent;
+    animate background { duration: 110ms; }
+    if root.glyph == "": Image {
+        width: 19px; height: 19px; source: root.symbol; colorize: root.active ? #1ed760 : #ffffffdc;
+    }
+    if root.active: Rectangle { width: 4px; height: 4px; y: 37px; border-radius: 2px; background: #1ed760; }
+    Text {
+        text: root.glyph; color: white; font-family: "Segoe Fluent Icons";
+        font-size: root.major ? 21px : 16px;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    touch := TouchArea { scroll-event(e) => { root.turn(e.delta-y); return accept; } mouse-cursor: pointer; clicked => { root.tap(); } }
+}
+
+export component Player inherits Window {
+    width: 560px; height: 378px + root.extension * 1px;
+    background: transparent;
+    no-frame: true;
+    always-on-top: true; title: "SpotiPlayer";
+    default-font-family: "Segoe UI";
+    in property <image> cover;
+    in property <image> haze;
+    in property <image> lens;
+    in property <image> pill;
+    in property <float> light;
+    in-out property <bool> moving;
+    in property <bool> top;
+    in property <float> extension;
+    in property <float> ribbon;
+    in-out property <bool> seeking;
+    in-out property <int> volume: -1;
+    in-out property <bool> meter;
+    callback wheel(float);
+    callback seek(float);
+    function scroll(d: length) { if !root.setup && !root.queue-open && d != 0px { root.wheel(d / 1px); } }
+    in property <float> reveal: 1;
+    out property <bool> dragging: drag.pressed || root.seeking || root.origin >= 0;
+    in property <color> tone: #335573;
+    in property <string> song;
+    in property <image> sheet;
+    out property <float> slide: queue-open ? 1 : 0;
+    animate slide { duration: 260ms; easing: cubic-bezier(0.19, 0.88, 0.23, 1); }
+    out property <bool> panel-visible: !moving && (queue-open || slide > 0);
+    in-out property <bool> queue-open; in property <bool> panel-right;
+    in-out property <string> queue-message;
+    in property <[Entry]> entries;
+    in-out property <bool> edited;
+    in-out property <int> origin: -1;
+    in-out property <length> scroll-y;
+    callback rearrange(int,int);
+    out property <bool> settling: destination != -2;
+    property <int> destination: -2;
+    function finish-motion() {
+        if root.settling && root.origin >= 0 && root.destination != root.origin {
+            root.rearrange(root.origin,root.destination);
+        }
+        root.destination = -2;
+        root.origin = -1;
+    }
+    Timer { interval: 200ms; running: root.settling; triggered => { root.finish-motion(); } }
+    changed queue-open => { root.finish-motion(); }
+    changed track => { if queue-open && !edited { root.action("queue"); } }
+    changed reveal => { if reveal < 0.9 { queue-open = false; } }
+    changed setup => { if setup { queue-open = false; } }
+    in property <string> track;
+    in-out property <int> favorite: -1;
+    in property <string> artist;
+    in property <string> status;
+    in property <bool> playing;
+    in-out property <bool> shuffled;
+    in-out property <string> looping: "off";
+    in property <bool> setup: true;
+    in property <bool> busy;
+    in-out property <float> progress; in-out property <float> duration; in property <string> art-url;
+    in property <string> client;
+    callback action(string);
+    callback login(string);
+    callback move-by(float,float);
+    Rectangle {
+        height: 68px + 310px * root.reveal + root.extension * 1px;
+        width: 248px - root.ribbon * 210px; x: (!root.panel-right ? 312px : 0px) + (248px - self.width)/2;
+        y: root.top ? 0px : root.height - self.height;
+        border-radius: 21px; clip: true;
+        background: @linear-gradient(145deg, root.tone.brighter(0.7),root.tone 55%,root.tone.darker(0.62));
+        animate background { duration: 400ms; }
+        if root.song == "": Rectangle {
+            y: 0px; height: 226px; clip: true;
+            for n in 26: Rectangle {
+                width: 330px; height: 180px; x: -40px; y: 58px + n * 4px;
+                border-radius: 90px; border-width: 1px; border-color: #ffffff30;
+
+            }
+            Text { y: 90px; text: "SpotiPlayer"; font-size: 26px; font-weight: 700; color: white; horizontal-alignment: center; width: parent.width; }
+        }
+        if root.song != "": Rectangle {
+            y: 0px; height: 378px; width: 248px;
+            Image { y: 0px; source: root.cover; width: 248px; height: 248px; image-fit: contain; }
+            Image { y: 166px; source: root.haze; width: 248px; height: 212px; image-fit: fill; }
+            background: root.tone;
+            Rectangle { background: @linear-gradient(180deg, transparent 44%, #10091866 67%, #0c08177a 100%); }
+        }
+        if !root.setup && root.reveal < 1: Rectangle {
+            y: 0px; height: 68px; width: 248px;
+            opacity: max(0, 1 - root.reveal * 3);
+            background: root.tone;
+            Image { source: root.pill; width: 248px; height: 68px; image-fit: fill; }
+            Rectangle { x: root.light * 1px - 80px; y: -56px; width: 160px; height: 126px; background: @radial-gradient(circle, #ffffff24, transparent); }
+            Rectangle { x: 9px; y: 9px; height: 50px; width: 50px; border-radius: 13px; clip: true;
+                Image { width: 50px; height: 50px; source: root.cover; image-fit: contain; }
+            }
+            Marquee { x: 71px; y: 12px; width: 140px; height: 21px; size: 15px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 0; }
+            Text { x: 71px; y: 35px; width: 164px; color: #ffffffc9; font-size: 12px; text: root.status == "" ? root.artist : root.status; overflow: elide; }
+            for n in 3: Rectangle { x: 216px + 5px * n; y: 23px - self.height / 2; width: 3px; height: !root.playing ? 3px : n == 1 ? 14px : 8px; border-radius: 2px; background: #fffd; }
+        }
+        if root.ribbon > 0: Rectangle {
+            opacity: min(1,root.ribbon * 3);
+            background: root.tone;
+            Image { source: root.cover; width: parent.width; height: parent.height; image-fit: fill; }
+            Rectangle { background: @linear-gradient(90deg, #ffffff88, transparent 9%, #ffffff33 30%, #120c2844 74%, #ffffff88); }
+            Rectangle { background: @linear-gradient(180deg, #ffffff70, transparent 18%, transparent 82%, #ffffff70); }
+        }
+        drag := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; }
+            mouse-cursor: move;
+            moved => { if self.pressed && !root.moving {root.move-by((self.mouse-x - self.pressed-x)/1px,(self.mouse-y - self.pressed-y)/1px);} }
+            double-clicked => { root.action("open"); } pointer-event(e) => {if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {root.action("dock");}}
+        }
+        if root.setup: VerticalLayout {
+            y: 211px; height: 150px; padding-left: 18px; padding-right: 18px; spacing: 9px;
+            Text { text: root.status; color: white; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
+            idbox := LineEdit { text: root.client; placeholder-text: "Client ID Spotify"; enabled: !root.busy; accepted => {root.login(self.text);} }
+            Rectangle {
+                height: 38px; border-radius: 19px; background: connect.has-hover ? #c1ffdb : white;
+                Text { text: root.busy ? "Connexion…" : "Connexion à Spotify"; color: #172528; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                connect := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; } enabled: !root.busy; mouse-cursor: pointer; clicked => { root.login(idbox.text); } }
+            }
+            Text { text: "Ouvrir Spotify Dashboard ↗"; color: #ffffffcf; font-size: 12px; horizontal-alignment: center;
+                TouchArea { mouse-cursor: pointer; clicked => { root.action("dashboard"); } }
+            }
+        }
+        if !root.setup: Rectangle {
+            y: 248px; height: 130px;
+            opacity: max(0, root.reveal * 3 - 2 - root.ribbon * 4);
+
+            Marquee { x: 16px; y: 9px; width: root.track == "" ? 178px : 140px; height: 24px; size: 17px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 1; }
+            Text { x: 16px; y: 34px; width: root.track == "" ? 178px : 140px; text: root.status == "" ? root.artist : root.status; color: #ffffffcd; font-size: 13px; overflow: elide; }
+            Rectangle {
+                x: root.track == "" ? 198px : 160px; y: 3px; width: 38px; height: 38px; border-radius: 19px;
+                background: qbtn.has-hover || root.queue-open ? #ffffff22 : transparent;
+                accessible-role: button; accessible-label: "File d’attente";
+                Image { source: @image-url("queue.svg"); width: 20px; height: 20px; colorize: root.queue-open ? #1ed760 : white; }
+                qbtn := TouchArea { mouse-cursor: pointer;
+                    scroll-event(e) => { root.scroll(e.delta-y); return accept; }
+                    clicked => {
+                        root.queue-open = !root.queue-open;
+                        root.meter = false;
+                        if root.queue-open && !root.edited { root.action("queue"); }
+                    }
+                }
+            }
+            if root.track != "": Rectangle {
+                x: 198px; y: 3px; width: 38px; height: 38px; border-radius: 19px;
+                background: heart.has-hover ? #ffffff22 : transparent;
+                accessible-role: button;
+                accessible-label: root.favorite == 1 ? "Retirer des titres likés" : "Ajouter aux titres likés";
+                Text {
+                    text: root.favorite < 0 ? "…" : root.favorite == 1 ? "\u{EB52}" : "\u{EB51}";
+                    font-family: "Segoe Fluent Icons"; font-size: heart.pressed ? 15px : heart.has-hover ? 21px : 19px;
+                    color: root.favorite == 1 ? #1ed760 : white;
+                    animate color { duration: 150ms; }
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                heart := TouchArea {
+                    enabled: root.favorite >= 0 && !root.moving;
+                    mouse-cursor: pointer;
+                    scroll-event(e) => { root.scroll(e.delta-y); return accept; }
+                    clicked => {
+                        root.action((root.favorite == 1 ? "unlike:" : "like:") + root.track);
+                        root.favorite = -1;
+                    }
+                }
+            }
+            scrub := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; }
+                x: 16px; y: 50px; width: 216px; height: 22px;
+                enabled: root.duration > 0 && !root.moving;
+                mouse-cursor: pointer;
+                property <float> fraction: clamp(self.mouse-x / self.width, 0, 1);
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.cancel { root.seeking = false; }
+                    if e.button == PointerEventButton.left {
+                        if e.kind == PointerEventKind.down { root.seeking = true; }
+                        if e.kind == PointerEventKind.up && root.seeking {
+                            root.seeking = false; root.seek(self.fraction);
+                        }
+                    }
+                }
+                Rectangle { height: scrub.has-hover || root.seeking ? 6px : 3px; border-radius: 3px; background: #ffffff40;
+                    animate height { duration: 100ms; }
+                    fillbar := Rectangle { x: 0px; width: parent.width * (root.seeking ? scrub.fraction : root.progress); background: white; border-radius: 3px; }
+                    if root.seeking || scrub.has-hover: Rectangle { width: 11px; height: 11px; border-radius: 6px; background: white; x: fillbar.width - 5.5px; }
+                }
+                if scrub.has-hover || root.seeking: Rectangle {
+                    property <int> secs: floor(root.duration * scrub.fraction / 1000);
+                    x: clamp(scrub.mouse-x - 25px,0px,166px); y: -21px; width: 50px; height: 24px; border-radius: 12px; background: #120e1df2;
+                    Text { text: floor(parent.secs / 60) + ":" + (mod(parent.secs,60)<10 ? "0" : "") + mod(parent.secs,60); color: white; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            Rectangle { x: 8px; y: 68px; width: 232px; height: 56px; border-radius: 28px; clip: true;
+                Image { source: root.lens; width: 232px; height: 56px; image-fit: fill; }
+                Rectangle { x: root.light * 1px - 78px; y: -47px; width: 140px; height: 108px; background: @radial-gradient(circle, #ffffff40, transparent); }
+            }
+            HorizontalLayout { y: 73px; height: 46px; spacing: 2px; alignment: center;
+                Control {
+                    accessible-role: button; accessible-label: root.shuffled ? "Désactiver la lecture aléatoire" : "Lecture aléatoire";
+                    symbol: @image-url("shuffle.svg"); active: root.shuffled;
+                    turn(d) => { root.scroll(d); }
+                    tap => { root.shuffled = !root.shuffled; root.action(root.shuffled ? "shuffle?state=true" : "shuffle?state=false"); }
+                }
+                Control { turn(d) => { root.scroll(d); } glyph: "\u{E892}"; tap => {root.action("previous");} }
+                Control { turn(d) => { root.scroll(d); } major: true; glyph: root.playing ? "\u{E769}" : "\u{E768}"; tap => {root.action(root.playing ? "pause" : "play");} }
+                Control { turn(d) => { root.scroll(d); } glyph: "\u{E893}"; tap => {root.action("next");} }
+                Control {
+                    accessible-role: button; accessible-label: root.looping == "track" ? "Répéter le titre" : root.looping == "context" ? "Répéter tout" : "Répétition désactivée";
+                    symbol: root.looping == "track" ? @image-url("one.svg") : @image-url("repeat.svg");
+                    active: root.looping != "off";
+                    turn(d) => { root.scroll(d); }
+                    tap => {
+                        root.looping = root.looping == "off" ? "context" : root.looping == "context" ? "track" : "off";
+                        root.action("repeat?state=" + root.looping);
+                    }
+                }
+            }
+        }
+
+        if (closearea.has-hover && root.reveal == 1) || root.setup: Rectangle {
+            x: 207px; y: 9px; width: 32px; height: 32px; border-radius: 16px; background: #1118;
+            Text { text: "×"; font-size: 19px; color: white; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        if root.meter && !root.moving: Rectangle {
+            width: 166px; height: 36px; y: 16px; border-radius: 18px; background: #100e1ce6;
+            Text { text: root.volume < 0 ? "Volume indisponible" : "Volume   " + root.volume + " %"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+            if root.volume >= 0: Rectangle { width: 118px; y: 29px; height: 2px; background: #fff4;
+                Rectangle { x: 0px; width: parent.width * root.volume / 100; background: white; }
+            }
+        }
+        closearea := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; } enabled: root.reveal == 1; x: 207px; y: 9px; width: 32px; height: 32px; mouse-cursor: pointer; clicked => {root.action("quit");} }
+    }
+
+    if root.panel-visible: Rectangle {
+        x: root.panel-right ? 256px : 0px; y: 0px; width: 304px; height: 378px; clip: true;
+        opacity: min(1, root.slide * 1.65);
+        Rectangle {
+        x: (root.panel-right ? -304px : 304px) * (1 - root.slide);
+        y: 0px; width: 304px; height: 378px;
+        border-radius: 21px; clip: true; background: root.tone;
+        Image { source: root.sheet; image-fit: fill; width: 304px; height: 378px; }
+        Rectangle { background: #07091480; }
+        Text { x: 18px; y: 14px; text: "À suivre"; font-size: 19px; font-weight: 700; color: white; }
+        Rectangle { x: 260px; y: 9px; width: 34px; height: 34px; border-radius: 17px; background: exitq.has-hover ? #fff3 : #ffffff12;
+            Text { text: "×"; font-size: 20px; color: white; vertical-alignment: center; horizontal-alignment: center; }
+            exitq := TouchArea { mouse-cursor: pointer; clicked => { root.queue-open = false; } }
+        }
+        Rectangle { y: 51px; height: 1px; background: #ffffff22; }
+        if root.queue-message != "": Text { width: 238px; text: root.queue-message; wrap: word-wrap; horizontal-alignment: center; color: white; font-size: 13px; }
+        if root.queue-message == "": list := Rectangle {
+            x: 8px; y: 58px; width: 292px; height: 312px; clip: true;
+            property <length> limit: max(0px, root.entries.length * 60px - self.height);
+            property <length> cursor;
+            property <length> grab-y: 30px;
+            property <length> sideways;
+            property <length> drag-top: self.cursor - self.grab-y;
+            property <int> target: clamp(floor((self.drag-top + 30px + root.scroll-y) / 60px),0,max(0,root.entries.length - 1));
+            changed limit => { root.scroll-y = min(root.scroll-y, self.limit); }
+            Timer {
+                interval: 16ms;
+                running: !root.settling && root.origin >= 0 && (list.cursor < 24px || list.cursor > 288px);
+                triggered => { root.scroll-y = clamp(root.scroll-y + (list.cursor < 24px ? -5px : 5px),0px,list.limit); }
+            }
+            if root.entries.length == 0: Text {text: "Pause en fin de titre";color: white;horizontal-alignment: center;vertical-alignment: center;}
+            for item[index] in root.entries: Rectangle {
+                height: 60px; width: held ? 252px : 282px; border-radius: 12px;
+                x: held ? 10px + 27px * (list.sideways / (abs(list.sideways) + 35px)) : 0px;
+                animate x { duration: root.settling ? 195ms : 85ms; easing: cubic-bezier(0.18, 0.84, 0.26, 1); }
+                animate width { duration: 195ms; easing: cubic-bezier(0.18, 0.84, 0.26, 1); }
+                property <bool> lifted: root.origin == index && root.destination != -1;
+                property <bool> held: lifted && !root.settling;
+                property <bool> deleting: root.destination == -1 && root.origin == index;
+                opacity: deleting ? 0 : 1;
+                animate opacity { duration: deleting ? 110ms : 0ms; easing: ease-out; }
+                property <length> correction: root.destination == -1 ? max(0px, root.scroll-y - max(0px, list.limit - 60px)) : 0px;
+                property <int> slot: root.settling ? root.destination : list.target;
+                property <bool> hovered: (row.has-hover || remove.has-hover) && root.origin < 0;
+                property <length> displacement: root.origin < 0 ? 0px :
+                    root.destination == -1 ? correction + (index > root.origin ? -60px : 0px) :
+                    index > root.origin && index <= slot ? -60px :
+                    index < root.origin && index >= slot ? 60px : 0px;
+                animate displacement {
+                    duration: root.origin < 0 ? 0ms : 195ms;
+                    easing: cubic-bezier(0.18, 0.84, 0.26, 1);
+                }
+                property <length> floating-y: held ? clamp(list.drag-top, -5px, 257px) : slot * 60px - root.scroll-y;
+                animate floating-y { duration: lifted && root.settling ? 195ms : 0ms; easing: cubic-bezier(0.18, 0.84, 0.26, 1); }
+                y: lifted ? floating-y : index * 60px - root.scroll-y + displacement;
+                z: lifted ? 3 : 0;
+                animate background { duration: 170ms; easing: ease-out; }
+                drop-shadow-color: held ? #0007 : transparent;
+                drop-shadow-blur: lifted ? 10px : 0px;
+                drop-shadow-offset-y: 4px;
+                background: held ? root.tone.brighter(0.6) : hovered ? #ffffff20 : transparent;
+                border-width: lifted ? 1px : 0px; border-color: #ffffff55;
+                accessible-role: button; accessible-label: "Lire " + item.title;
+                Rectangle { x: 7px; width: 46px; height: 46px; border-radius: 7px; clip: true; background: #ffffff15;
+                    Text { text: "♫"; color: #fffc; horizontal-alignment: center; vertical-alignment: center; }
+                    Image { source: item.art; width: 46px; height: 46px; image-fit: contain; }
+                }
+                Text { x: 65px; y: 9px; width: 180px; text: item.title; font-size: 15px; font-weight: 600; color: white; overflow: elide; }
+                Text { x: 65px; y: 32px; width: 180px; text: item.artist; font-size: 13px; color: #ffffffba; overflow: elide; }
+                row := TouchArea {
+                    enabled: !root.settling;
+                    mouse-cursor: self.pressed ? move : pointer;
+                    scroll-event(e) => { root.scroll-y = clamp(root.scroll-y - e.delta-y,0px,list.limit); return accept; }
+                    moved => {
+                        if self.pressed {
+                            list.cursor = self.mouse-y + parent.y;
+                            list.sideways = self.mouse-x + parent.x - self.pressed-x;
+                            if root.origin < 0 && (abs(self.mouse-y - self.pressed-y) > 4px || abs(list.sideways) > 5px) {
+                                list.grab-y = self.pressed-y;
+                                root.origin = index;
+                            }
+                        }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.cancel && !root.settling { root.origin = -1; }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            if root.origin >= 0 {
+                                root.destination = list.target;
+                            } else if item.uri != "" && self.has-hover {
+                                root.action("pick:" + item.original + ":" + item.uri);
+                                root.queue-open = false;
+                            }
+                        }
+                    }
+                }
+                Text { x: 247px; width: 32px; height: 32px; text: parent.hovered ? "×" : ""; font-size: 20px; color: remove.has-hover ? white : #fffb; horizontal-alignment: center; vertical-alignment: center; }
+                remove := TouchArea { enabled: root.origin < 0; x: 247px; width: 32px; height: 32px; mouse-cursor: pointer;
+                    scroll-event(e) => { root.scroll-y = clamp(root.scroll-y - e.delta-y,0px,list.limit); return accept; }
+                    clicked => { root.origin = index; root.destination = -1; }
+                }
+            }
+            if list.limit > 0px: Rectangle { x: 288px; width: 3px; height: 312px * (312px / (list.limit + 312px)); y: (312px - self.height) * (root.scroll-y / list.limit); background: #fff5; border-radius: 2px; }
+        }
+    }
+    }
+}

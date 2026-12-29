@@ -1,0 +1,17 @@
+/target/
+*.exe
+*.log
+/test*.png
+/setup.png
+/dist/
+/*.png
+/edit_v3.py
+*.pfx
+*.p12
+*.key
+*.msix
+.env*
+session
+session.v5
+/docs/mark*.png
+/docs/small*.png
