@@ -14,18 +14,18 @@ Hover is an independent, always-on-top remote for Spotify Connect. Control the m
 
 ## Install
 
-### Choose a test installer
+<p align="center">
+  <a href="https://github.com/MaxenceBoucquez/Hover/releases/download/v0.1.0/Hover-Windows-x64-Setup.exe"><img src="docs/download-Windows-x64-Setup.svg" alt="Download Hover for Windows x64"></a>
+  <a href="https://github.com/MaxenceBoucquez/Hover/releases/download/v0.1.0/Hover-macOS-arm64.pkg"><img src="docs/download-macOS-arm64.svg" alt="Download Hover for macOS Apple silicon"></a>
+  <a href="https://github.com/MaxenceBoucquez/Hover/releases/download/v0.1.0/Hover-macOS-x86_64.pkg"><img src="docs/download-macOS-x86_64.svg" alt="Download Hover for macOS Intel"></a>
+  <a href="https://github.com/MaxenceBoucquez/Hover/releases/download/v0.1.0/Hover-Linux-amd64.deb"><img src="docs/download-Linux-amd64.svg" alt="Download Hover for Linux amd64"></a>
+</p>
 
-Open [Desktop installer tests](https://github.com/MaxenceBoucquez/Hover/actions/workflows/installers.yml), sign in to GitHub and select a successful run. Under **Artifacts**, download the ZIP for your computer and extract it. Test artifacts expire after seven days. No public release has been published.
+[Release notes](https://github.com/MaxenceBoucquez/Hover/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/MaxenceBoucquez/Hover/releases/download/v0.1.0/SHA256SUMS.txt)
 
-| Computer | Artifact | Installer |
-| --- | --- | --- |
-| Windows 10 or 11 x64 | Hover-test-windows-2022 | Hover-Windows-x64-Setup.exe |
-| Mac with Apple silicon | Hover-test-macos-15 | Hover-macOS-arm64.pkg |
-| Mac with Intel CPU | Hover-test-macos-15-intel | Hover-macOS-x86_64.pkg |
-| Ubuntu 22.04 amd64 | Hover-test-ubuntu-22.04 | Hover-Linux-amd64.deb |
+Choose your platform above. Windows requires Windows 10 or 11. The Linux package was tested on Ubuntu 22.04. Live playback requires Spotify Premium and [your own Spotify Client ID](#connect-spotify).
 
-**These packages are for testing.** Windows and macOS builds lack trusted publisher signatures. The Mac app is signed ad hoc and has not been notarized. If the OS blocks installation, keep its protections enabled and build locally instead.
+Windows and macOS builds lack trusted publisher signatures. The Mac app is signed ad hoc and has not been notarized. If the OS blocks installation, keep its protections enabled and build locally instead.
 
 - **Windows** — Run the setup wizard and open Hover from Start.
 - **macOS** — Check Apple menu → About This Mac to choose your package. The package targets Applications.
@@ -38,7 +38,7 @@ Windows has the tray menu and launch-at-sign-in integration. On Mac and Linux, u
 Install [Rust stable](https://rustup.rs/) and Git. On Windows use the MSVC toolchain and Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libdbus-1-dev libxkbcommon-x11-0 libgl1 libegl1 xdg-utils`.
 
 ~~~sh
-git clone --branch feature/desktop-installers https://github.com/MaxenceBoucquez/Hover.git
+git clone https://github.com/MaxenceBoucquez/Hover.git
 cd Hover
 cargo run --release --locked -- --demo
 ~~~
