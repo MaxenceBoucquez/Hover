@@ -10,7 +10,7 @@
   <p><sub>Offline demo with generated artwork and fictional tracks</sub></p>
 </div>
 
-Hover is an independent, always-on-top remote for Spotify Connect. Control the music on your PC, phone or speaker without switching windows. The player picks up colors from the album cover. On Windows it stays out of Alt+Tab.
+Hover is an independent, always-on-top remote for Spotify Connect. Control the music on your PC, phone or speaker without switching windows. The player picks up colors from the album cover. On Windows it stays out of Alt+Tab. Search for tracks, albums and playlists, then browse a collection from the compact player.
 
 ## Install
 
@@ -47,7 +47,7 @@ The first build downloads dependencies. The silent demo needs no Spotify account
 
 ## Connect Spotify
 
-You need Spotify Premium for playback controls and an active Spotify Connect device. The public source contains no shared Spotify credentials. For personal development, register your own app under [Spotify’s access rules](https://developer.spotify.com/personal/blog/2026-12-08-updates-to-spotify-for-developers).
+You need Spotify Premium for playback controls and an active Spotify Connect device. The public source contains no shared Spotify credentials. For personal use, register your own app under [Spotify’s current access rules](https://developer.spotify.com/personal/blog/2026-12-08-updates-to-spotify-for-developers). Check Spotify’s current tier limits before sharing an app with other users.
 
 1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and create an app using the **Web API**.
 2. Add this exact redirect URI and save it.
@@ -58,6 +58,8 @@ You need Spotify Premium for playback controls and an active Spotify Connect dev
 
 3. Copy the **Client ID** into Hover. Never paste a client secret. Click **Connexion à Spotify** and approve the request in your browser within three minutes.
 4. Start a track in Spotify on any device using the same account. Hover controls that device. Audio stays on the device you selected.
+
+Hover asks for `user-read-playback-state`, `user-modify-playback-state`, `user-library-read`, `user-library-modify`, `playlist-read-private` and `playlist-read-collaborative`. These permissions let it show and control playback, search your library, and display your playlists.
 
 ## Controls
 
@@ -74,11 +76,17 @@ You need Spotify Premium for playback controls and an active Spotify Connect dev
 | Left-click the green and black tray icon | Hide or show the player |
 | Right-click the tray icon | Toggle **Lancer au démarrage** or quit |
 
+### Search and browse
+
+Search the Spotify catalog for tracks, albums and playlists. Click an album or playlist result to open its track list. From **Mes playlists** or **Titres likés**, open a collection and use its search box to find tracks by title or artist. More tracks load as you scroll.
+
+Click a track in an album, playlist or **Titres likés** to start it in that collection. Hover keeps the collection context so Spotify can continue with its following tracks, and shows the tracks Spotify reports in the queue.
+
 The tray controls are Windows-only. If the icon is missing, check the hidden icons near the Windows clock. The window’s close button also quits the app.
 
 ## How the queue works
 
-Spotify controls the queue by default. Clicking a song advances through the preceding tracks using Next. This can take a moment. If the order changes during the operation, Hover stops advancing.
+Spotify controls the queue by default. Clicking a song in the current queue advances through the preceding tracks using Next. This can take a moment. If the order changes during the operation, Hover stops advancing. Selecting a track from an album, playlist or **Titres likés** starts playback at its position in that collection so the following tracks stay available.
 
 Dragging a song or removing one with **×** activates an in-memory queue for supported tracks. The current song keeps playing. At the next handoff, Hover sends the edited sequence to the active device. **This can replace the original Spotify playback context.** Only tracks returned by Spotify are available. Removing every entry pauses playback at the end of the current song.
 
@@ -86,7 +94,7 @@ Switching devices on the same song keeps the selection. Choosing another song in
 
 ## Privacy and troubleshooting
 
-Hover uses OAuth with PKCE and a temporary loopback listener. It requests `user-read-playback-state`, `user-modify-playback-state`, `user-library-read` and `user-library-modify`. Windows DPAPI protects the refresh token under `%LOCALAPPDATA%\Hover` for the current Windows user. macOS uses Keychain and Linux uses Secret Service. If the vault is unavailable, the session stays in memory.
+Hover uses OAuth with PKCE and a temporary loopback listener. It requests `user-read-playback-state`, `user-modify-playback-state`, `user-library-read`, `user-library-modify`, `playlist-read-private` and `playlist-read-collaborative`. Windows DPAPI protects the refresh token under `%LOCALAPPDATA%\Hover` for the current Windows user. macOS uses Keychain and Linux uses Secret Service. If the vault is unavailable, the session stays in memory.
 
 - **Sign-in fails** — Check the redirect URI character for character, including the port. Confirm that your account has access to the developer app.
 - **No playback** — Start a song in Spotify and select an available device.

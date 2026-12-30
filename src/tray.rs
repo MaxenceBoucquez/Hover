@@ -110,6 +110,52 @@ fn data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
     }
     d
 }
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+
+thread_local! {
+    static SHOW_REQUEST: std::cell::OnceCell<OwnedHandle> = const { std::cell::OnceCell::new() };
+}
+
+// An auto-reset event also retains a launch that arrives before the HWND exists.
+pub fn claim_instance() -> std::io::Result<bool> {
+    unsafe {
+        let handle = CreateEventW(null(), 0, 0, w!("Local\\com.maxenceboucquez.Hover.Show"));
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+        let event = OwnedHandle::from_raw_handle(handle);
+        if existing {
+            if SetEvent(handle) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            return Ok(false);
+        }
+        SHOW_REQUEST.with(|slot| slot.set(event).unwrap());
+        Ok(true)
+    }
+}
+
+pub fn check_relaunch(hwnd: HWND) {
+    SHOW_REQUEST.with(|slot| unsafe {
+        if let Some(event) = slot.get()
+            && WaitForSingleObject(event.as_raw_handle(), 0) == WAIT_OBJECT_0
+        {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    });
+}
+
 fn toggle(hwnd: HWND) {
     unsafe {
         if IsWindowVisible(hwnd) != 0 {
@@ -200,6 +246,11 @@ fn menu(hwnd: HWND) {
         }
     }
 }
+pub fn frameless(style: u32) -> u32 {
+    (style | WS_POPUP)
+        & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+}
+
 unsafe extern "system" fn callback(
     hwnd: HWND,
     msg: u32,
@@ -209,6 +260,16 @@ unsafe extern "system" fn callback(
     icon: usize,
 ) -> LRESULT {
     unsafe {
+        // Preserve the borderless style if the toolkit reapplies its flags.
+        if msg == WM_STYLECHANGING && wp as i32 == GWL_STYLE && lp != 0 {
+            let result = DefSubclassProc(hwnd, msg, wp, lp);
+            let styles = &mut *(lp as *mut STYLESTRUCT);
+            styles.styleNew = frameless(styles.styleNew);
+            return result;
+        }
+        if msg == WM_NCPAINT {
+            return 0;
+        }
         if msg == EVENT {
             match lp as u32 {
                 WM_LBUTTONUP => toggle(hwnd),

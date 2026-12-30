@@ -68,7 +68,7 @@ export component Player inherits Window {
     callback seek(float);
     function scroll(d: length) { if !root.setup && !root.queue-open && d != 0px { root.wheel(d / 1px); } }
     in property <float> reveal: 1;
-    out property <bool> dragging: drag.pressed || root.seeking || root.origin >= 0;
+    out property <bool> dragging: drag.pressed || root.seeking || root.origin >= 0 || (root.searching && root.queue-open);
     in property <color> tone: #335573;
     in property <string> song;
     in property <image> sheet;
@@ -76,6 +76,106 @@ export component Player inherits Window {
     animate slide { duration: 260ms; easing: cubic-bezier(0.19, 0.88, 0.23, 1); }
     out property <bool> panel-visible: !moving && (queue-open || slide > 0);
     in-out property <bool> queue-open; in property <bool> panel-right;
+    in-out property <bool> searching;
+    in-out property <string> query;
+    in-out property <int> category;
+    in-out property <int> page;
+    in-out property <string> playlist-uri;
+    property <string> playlist-name;
+    property <image> collection-cover;
+    in-out property <string> filter-text;
+    in property <[int]> matches;
+    property <bool> filtering: category >= 4 && filter-text != "";
+    property <int> count: filtering ? matches.length : results.length;
+    pure function row-index(i:int) -> int { return filtering ? matches[i] : i; }
+    function filter-now() {
+        root.stop-repeat();
+        root.selected = 0;
+        root.result-scroll = 0px;
+        root.action("filter");
+    }
+    property <int> parent-category: 3;
+    in-out property <bool> fetching;
+    in-out property <bool> retry-more;
+    function more() {
+        if library && !fetching && (has-next || retry-more) {
+            fetching = true;
+            retry-more = false;
+            page += 1;
+            root.action("more");
+        }
+    }
+    function back-to-list() {
+        if category == 5 && parent-category <= 2 {
+            category = parent-category;
+            root.action("search:" + query);
+        } else {
+            root.open-library(3);
+        }
+    }
+    Timer { interval: root.filtering ? 350ms : 90ms;
+        running: root.queue-open && root.searching && root.library && !root.fetching && root.has-next && root.result-message == "" && (root.filtering || root.result-scroll + 530px >= root.results.length * 52px);
+        triggered => { root.more(); }
+    }
+    in-out property <int> library-total;
+    in-out property <bool> has-next;
+    in-out property <bool> authorizing;
+    property <bool> library: category >= 3;
+    property <bool> tracks-view: category == 0 || category >= 4;
+    function open-library(kind: int) {
+        root.stop-repeat();
+        root.filter-text = "";
+        root.category = kind;
+        root.page = 0;
+        root.has-next = false;
+        root.library-total = 0;
+        root.action("library");
+    }
+    function open-search() {
+        if library {
+            category = 0;
+            root.action("search:" + query);
+        }
+    }
+    property <int> direction;
+    property <bool> rapid;
+    function stop-repeat() { direction = 0; rapid = false; }
+    Timer { interval: 500ms; running: root.direction != 0 && !root.rapid;
+        triggered => { root.rapid = true; root.choose(root.selected + root.direction); }
+    }
+    Timer { interval: 85ms; running: root.rapid && root.direction != 0;
+        triggered => { root.choose(root.selected + root.direction); }
+    }
+    in property <[Entry]> results;
+    in-out property <string> result-message;
+    in-out property <string> feedback;
+    Timer { interval: 2600ms; running: root.library && !root.submitting && root.feedback != "";
+        triggered => { root.feedback = ""; }
+    }
+    in-out property <int> selected;
+    in-out property <length> result-scroll;
+    in-out property <bool> submitting;
+    function choose(i: int) {
+        if count > 0 {
+            selected = clamp(i,0,count - 1);
+            result-scroll = clamp(result-scroll,selected * 52px - 116px,selected * 52px);
+        }
+    }
+    function submit(i: int, add: bool) {
+        if !submitting && i >= 0 && i < count && result-message == "" {
+            if (category == 1 || category == 2 || category == 3) && !add {
+                parent-category = category;
+                playlist-uri = results[i].uri;
+                playlist-name = results[i].title;
+                collection-cover = results[i].art;
+                root.open-library(5);
+                return;
+            }
+            submitting = true;
+            feedback = add ? "Ajout…" : "Lecture…";
+            root.action((add ? "enqueue:" : category >= 4 ? "listen:" + (category == 4 ? "liked" : playlist-uri) + "|" + results[row-index(i)].original + "|" : "listen:") + results[row-index(i)].uri);
+        }
+    }
     in-out property <string> queue-message;
     in property <[Entry]> entries;
     in-out property <bool> edited;
@@ -92,14 +192,17 @@ export component Player inherits Window {
         root.origin = -1;
     }
     Timer { interval: 200ms; running: root.settling; triggered => { root.finish-motion(); } }
-    changed queue-open => { root.finish-motion(); }
-    changed track => { if queue-open && !edited { root.action("queue"); } }
+    changed queue-open => { root.stop-repeat(); root.finish-motion(); }
+    changed searching => { root.stop-repeat(); }
+    changed track => { if queue-open && !searching && !edited { root.action("queue"); } }
     changed reveal => { if reveal < 0.9 { queue-open = false; } }
     changed setup => { if setup { queue-open = false; } }
     in property <string> track;
     in-out property <int> favorite: -1;
     in property <string> artist;
     in property <string> status;
+    in property <string> local-hint;
+    private property <string> subtitle: root.track == "" && root.local-hint != "" && root.status == "Lance un titre dans Spotify" ? root.local-hint : (root.status == "" ? root.artist : root.status);
     in property <bool> playing;
     in-out property <bool> shuffled;
     in-out property <string> looping: "off";
@@ -115,16 +218,18 @@ export component Player inherits Window {
         width: 248px - root.ribbon * 210px; x: (!root.panel-right && (!root.portable || root.panel-visible) ? 312px : 0px) + (248px - self.width)/2;
         y: root.top ? 0px : root.height - self.height;
         border-radius: 21px; clip: true;
-        background: @linear-gradient(145deg, root.tone.brighter(0.7),root.tone 55%,root.tone.darker(0.62));
+        background: root.song == "" ? #121212 : @linear-gradient(145deg, root.tone.brighter(0.7),root.tone 55%,root.tone.darker(0.62));
         animate background { duration: 400ms; }
         if root.song == "": Rectangle {
             y: 0px; height: 226px; clip: true;
+            background: @linear-gradient(180deg, #103e26, #121212);
+            Image { x: 86px; y: 58px; width: 76px; height: 76px; source: @image-url("../packaging/Assets/Icon150.png"); }
             for n in 26: Rectangle {
                 width: 330px; height: 180px; x: -40px; y: 58px + n * 4px;
-                border-radius: 90px; border-width: 1px; border-color: #ffffff30;
+                border-radius: 90px; border-width: 1px; border-color: #1ed76022;
 
             }
-            Text { y: 90px; text: "Hover"; font-size: 26px; font-weight: 700; color: white; horizontal-alignment: center; width: parent.width; }
+            Text { y: 144px; text: "Hover"; font-size: 26px; font-weight: 700; color: white; horizontal-alignment: center; width: parent.width; }
         }
         if root.song != "": Rectangle {
             y: 0px; height: 378px; width: 248px;
@@ -136,20 +241,20 @@ export component Player inherits Window {
         if !root.setup && root.reveal < 1: Rectangle {
             y: 0px; height: 68px; width: 248px;
             opacity: max(0, 1 - root.reveal * 3);
-            background: root.tone;
-            Image { source: root.pill; width: 248px; height: 68px; image-fit: fill; }
+            background: root.song == "" ? #121212 : root.tone;
+            if root.song != "": Image { source: root.pill; width: 248px; height: 68px; image-fit: fill; }
             Rectangle { x: root.light * 1px - 80px; y: -56px; width: 160px; height: 126px; background: @radial-gradient(circle, #ffffff24, transparent); }
             Rectangle { x: 9px; y: 9px; height: 50px; width: 50px; border-radius: 13px; clip: true;
-                Image { width: 50px; height: 50px; source: root.cover; image-fit: contain; }
+                Image { width: 50px; height: 50px; source: root.song == "" ? @image-url("../packaging/Assets/Icon50.png") : root.cover; image-fit: contain; }
             }
             Marquee { x: 71px; y: 12px; width: 140px; height: 21px; size: 15px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 0; }
-            Text { x: 71px; y: 35px; width: 164px; color: #ffffffc9; font-size: 12px; text: root.status == "" ? root.artist : root.status; overflow: elide; }
-            for n in 3: Rectangle { x: 216px + 5px * n; y: 23px - self.height / 2; width: 3px; height: !root.playing ? 3px : n == 1 ? 14px : 8px; border-radius: 2px; background: #fffd; }
+            Text { x: 71px; y: 35px; width: 164px; color: #ffffffc9; font-size: 12px; text: root.subtitle; overflow: elide; }
+            for n in 3: Rectangle { x: 216px + 5px * n; y: 23px - self.height / 2; width: 3px; height: !root.playing ? 3px : n == 1 ? 14px : 8px; border-radius: 2px; background: root.song == "" ? #1ed760 : #fffd; }
         }
         if root.ribbon > 0: Rectangle {
             opacity: min(1,root.ribbon * 3);
-            background: root.tone;
-            Image { source: root.cover; width: parent.width; height: parent.height; image-fit: fill; }
+            background: root.song == "" ? #1ed760 : root.tone;
+            if root.song != "": Image { source: root.cover; width: parent.width; height: parent.height; image-fit: fill; }
             Rectangle { background: @linear-gradient(90deg, #ffffff88, transparent 9%, #ffffff33 30%, #120c2844 74%, #ffffff88); }
             Rectangle { background: @linear-gradient(180deg, #ffffff70, transparent 18%, transparent 82%, #ffffff70); }
         }
@@ -163,7 +268,7 @@ export component Player inherits Window {
             Text { text: root.status; color: white; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
             idbox := LineEdit { text: root.client; placeholder-text: "Client ID Spotify"; enabled: !root.busy; accepted => {root.login(self.text);} }
             Rectangle {
-                height: 38px; border-radius: 19px; background: connect.has-hover ? #c1ffdb : white;
+                height: 38px; border-radius: 19px; background: connect.has-hover ? #3be477 : #1ed760;
                 Text { text: root.busy ? "Connexion…" : "Connexion à Spotify"; color: #172528; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                 connect := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; } enabled: !root.busy; mouse-cursor: pointer; clicked => { root.login(idbox.text); } }
             }
@@ -171,12 +276,24 @@ export component Player inherits Window {
                 TouchArea { mouse-cursor: pointer; clicked => { root.action("dashboard"); } }
             }
         }
-        if !root.setup: Rectangle {
+        if !root.setup && root.song == "": Rectangle {
+            y: 226px; height: 152px;
+            opacity: max(0, root.reveal * 3 - 2 - root.ribbon * 4);
+            Text { y: 5px; height: 28px; text: "Aucune lecture"; font-size: 19px; font-weight: 700; color: white; horizontal-alignment: center; }
+            Text { y: 34px; height: 34px; width: 222px; x: 13px; wrap: word-wrap; text: root.subtitle == "Lance un titre dans Spotify" ? "Choisis un titre dans Hover" : root.subtitle; color: #b3b3b3; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+            Rectangle {
+                x: 28px; y: 83px; width: 192px; height: 43px; border-radius: 22px;
+                background: launch.has-hover ? #3be477 : #1ed760;
+                Text { text: "Rechercher"; color: #080808; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                launch := TouchArea { mouse-cursor: pointer; clicked => { root.open-search(); root.searching = true; root.queue-open = !root.queue-open; } }
+            }
+        }
+        if !root.setup && root.song != "": Rectangle {
             y: 248px; height: 130px;
             opacity: max(0, root.reveal * 3 - 2 - root.ribbon * 4);
 
             Marquee { x: 16px; y: 9px; width: root.track == "" ? 178px : 140px; height: 24px; size: 17px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 1; }
-            Text { x: 16px; y: 34px; width: root.track == "" ? 178px : 140px; text: root.status == "" ? root.artist : root.status; color: #ffffffcd; font-size: 13px; overflow: elide; }
+            Text { x: 16px; y: 34px; width: root.track == "" ? 178px : 140px; text: root.subtitle; color: #ffffffcd; font-size: 13px; overflow: elide; }
             Rectangle {
                 x: root.track == "" ? 198px : 160px; y: 3px; width: 38px; height: 38px; border-radius: 19px;
                 background: qbtn.has-hover || root.queue-open ? #ffffff22 : transparent;
@@ -185,7 +302,7 @@ export component Player inherits Window {
                 qbtn := TouchArea { mouse-cursor: pointer;
                     scroll-event(e) => { root.scroll(e.delta-y); return accept; }
                     clicked => {
-                        root.queue-open = !root.queue-open;
+                        root.searching = false; root.queue-open = !root.queue-open;
                         root.meter = false;
                         if root.queue-open && !root.edited { root.action("queue"); }
                     }
@@ -284,17 +401,189 @@ export component Player inherits Window {
         Rectangle {
         x: (root.panel-right ? -304px : 304px) * (1 - root.slide);
         y: 0px; width: 304px; height: 378px;
-        border-radius: 21px; clip: true; background: root.tone;
-        Image { source: root.sheet; image-fit: fill; width: 304px; height: 378px; }
+        border-radius: 21px; clip: true; background: root.song == "" ? #103024 : root.tone;
+        if root.song != "": Image { source: root.sheet; image-fit: fill; width: 304px; height: 378px; }
         Rectangle { background: #07091480; }
-        Text { x: 18px; y: 14px; text: "À suivre"; font-size: 19px; font-weight: 700; color: white; }
+        Rectangle {
+            x: 12px; y: 8px; width: 238px; height: 36px; border-radius: 18px;
+            background: #ffffff10; border-color: #ffffff29; border-width: 1px;
+            Rectangle {
+                x: !root.searching ? 1px : root.library ? 144px : 69px; y: 1px; width: !root.searching ? 68px : root.library ? 93px : 75px; height: 34px; border-radius: 17px;
+                background: @linear-gradient(150deg,#1ed76066,#1ed76030);
+                border-width: 1px; border-color: #67ff9c88;
+                animate x,width { duration: 230ms; easing: ease-out; }
+            }
+            for label[i] in ["À suivre","Recherche","Bibliothèque"]: Rectangle {
+                x: i == 0 ? 1px : i == 1 ? 69px : 144px; width: i == 0 ? 68px : i == 1 ? 75px : 93px;
+                Text { text: label; color: white; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => {
+                    root.finish-motion();
+                    root.searching = i != 0;
+                    if i == 1 { root.open-search(); }
+                    if i == 2 { root.open-library(3); }
+                    if i == 0 && !root.edited { root.action("queue"); }
+                } }
+            }
+        }
+        if root.searching: search := FocusScope {
+            x: 12px; y: 59px; width: 280px; height: 310px;
+            init => { if root.library { search.focus(); } else { input.focus(); } }
+            property <bool> in-library: root.library;
+            changed in-library => { if root.library { search.focus(); } else { input.focus(); } }
+            capture-key-pressed(e) => {
+                if e.text == Key.Escape { if root.filtering { root.filter-text = ""; root.filter-now(); } else if root.category >= 4 { root.back-to-list(); } else { root.queue-open = false; } return accept; }
+                if root.library && e.text == Key.Return { root.submit(root.selected,false); return accept; }
+                if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                    if root.direction == 0 {
+                        root.direction = e.text == Key.DownArrow ? 1 : -1;
+                        root.choose(root.selected + root.direction);
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+            capture-key-released(e) => {
+                if e.text == Key.DownArrow || e.text == Key.UpArrow { root.stop-repeat(); return accept; }
+                return reject;
+            }
+            if root.category == 5: Rectangle {
+                height: 70px; y: 0px;
+                Rectangle { x: 0px; y: 3px; width: 34px; height: 34px; border-radius: 17px; background: back.has-hover ? #fff3 : #ffffff15;
+                    Text { text: "‹"; font-size: 24px; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                    back := TouchArea { accessible-role: button; accessible-label: "Retour"; mouse-cursor: pointer; clicked => { root.back-to-list(); } }
+                }
+                Text { x: 43px; y: 0px; width: 193px; height: 39px; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; overflow: elide; text: root.playlist-name; }
+                Rectangle { x: 242px; y: 2px; width: 36px; height: 36px; border-radius: 18px; background: play-all.has-hover ? #56ea8e : #1ed760;
+                    Image { x: 10px; y: 9px; width: 18px; height: 18px; source: @image-url("play.svg"); colorize: #09140d; }
+                    play-all := TouchArea { accessible-role: button; accessible-label: "Tout lire"; enabled: !root.submitting; mouse-cursor: pointer; clicked => {
+                        root.feedback = "Lecture…"; root.submitting = true; root.action("listen:" + root.playlist-uri);
+                    } }
+                }
+            }
+            if root.category == 3 || root.category == 4: Rectangle {
+                height: 70px; y: 0px;
+                Rectangle {
+                    y: 0px; height: 38px; border-radius: 12px;
+                    background: liked-btn.has-hover ? #ffffff22 : #ffffff10;
+                    Rectangle { x: 5px; width: 30px; height: 30px; border-radius: 8px;
+                        background: @linear-gradient(135deg,#4721d7,#b6d2df);
+                        Image { width: 16px; height: 16px; source: @image-url("liked.svg"); }
+                    }
+                    Text { x: 45px; text: "Titres likés"; font-size: 15px; font-weight: 600; color: white; vertical-alignment: center; }
+                    Text { x: 173px; width: 94px; text: root.category == 3 ? "›" : "‹   Playlists"; font-size: root.category == 3 ? 21px : 12px; color: #ffffffcf; horizontal-alignment: right; vertical-alignment: center; }
+                    liked-btn := TouchArea { mouse-cursor: pointer; clicked => { root.open-library(root.category == 3 ? 4 : 3); } }
+                }
+                if root.category == 3: Text { x: 5px; y: 44px; height: 24px; color: #fffc; font-weight: 600; font-size: 12px; vertical-alignment: center;
+                    text: (root.category == 3 ? "Mes playlists" : "Mes titres") + (root.library-total > 0 ? "  ·  " + root.library-total : "");
+                }
+                if root.category == 3: Text {
+                    x: 145px; y: 44px; width: 130px; height: 24px; text: root.authorizing ? "Validation…" : "Accès privé ↗";
+                    horizontal-alignment: right; vertical-alignment: center; font-size: 12px; color: #72ed9c;
+                    TouchArea { mouse-cursor: pointer; enabled: !root.authorizing; clicked => { root.action("permissions"); } }
+                }
+            }
+            if root.category >= 4: Rectangle {
+                y: 43px; height: 30px; border-radius: 15px; background: #ffffff14;
+                border-width: 1px; border-color: filterbox.has-focus ? #ffffff60 : #ffffff20;
+                Image { x: 10px; height: 14px; width: 14px; source: @image-url("search.svg"); }
+                if root.filter-text == "": Text { x: 31px; text: "Rechercher un titre ou un artiste"; color: #ffffffa0; font-size: 12px; vertical-alignment: center; }
+                filterbox := TextInput { x: 31px; width: 215px; height: 30px; single-line: true; color: white; font-size: 13px;
+                    vertical-alignment: center; text <=> root.filter-text;
+                    edited => { root.filter-now(); }
+                    changed has-focus => { if !self.has-focus { root.stop-repeat(); } }
+                }
+                if root.filtering: Rectangle { x: 248px; width: 30px;
+                    Text { text: "×"; color: white; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.filter-text = ""; root.filter-now(); filterbox.focus(); } }
+                }
+            }
+            if root.filtering && root.count == 0 && root.result-message == "": Text {
+                y: 123px; height: 60px; color: #fffc; font-size: 13px; horizontal-alignment: center; vertical-alignment: center;
+                text: root.fetching || root.has-next ? "Recherche en cours…" : root.retry-more ? "Recherche incomplète" : "Aucun morceau trouvé";
+            }
+            for label[k] in ["Titres", "Albums", "Playlists"]: Rectangle {
+                visible: !root.library; x: k * 94px; y: 42px; width: 90px; height: 25px; border-radius: 13px;
+                background: root.category == k ? #1ed76035 : tab.has-hover ? #ffffff18 : #ffffff09;
+                Text { text: label; font-size: 12px; font-weight: 600; color: root.category == k ? #67ff9c : #ffffffcc; horizontal-alignment: center; vertical-alignment: center; }
+                tab := TouchArea { mouse-cursor: pointer; clicked => {
+                    if root.category != k { root.category = k; root.action("search:" + root.query); }
+                    input.focus();
+                } }
+            }
+            Rectangle {
+                visible: !root.library; y: 0px; height: 36px; border-radius: 18px; background: #ffffff14;
+                border-width: 1px; border-color: input.has-focus ? #ffffff66 : #ffffff27;
+                Image { x: 12px; width: 18px; height: 18px; source: @image-url("search.svg"); }
+                if root.query == "": Text { x: 40px; text: root.category == 0 ? "Titre ou artiste" : root.category == 1 ? "Album ou artiste" : "Nom de la playlist"; color: #ffffff99; font-size: 14px; vertical-alignment: center; }
+                input := TextInput {
+                    x: 40px; width: 205px; height: 36px; color: white; font-size: 14px;
+                    vertical-alignment: center; single-line: true; text <=> root.query;
+                    changed has-focus => { if !self.has-focus { root.stop-repeat(); } }
+                    edited => { root.action("search:" + self.text); }
+                    accepted => { root.submit(root.selected,false); }
+                }
+                if root.query != "": Rectangle {
+                    x: 246px; width: 32px;
+                    Text { text: "×"; color: white; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.query = ""; root.action("search:"); input.focus(); } }
+                }
+            }
+            if root.result-message != "" || (!root.library && root.query == ""): Text {
+                y: 54px; height: 200px; width: 268px; color: #ffffffbb; font-size: 14px;
+                horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                text: !root.library && root.query == "" ? "Recherche sur Spotify" : root.result-message;
+            }
+            if root.result-message == "" && (root.library || root.query != ""): hits := Rectangle {
+                y: 77px; height: 196px; width: 280px; clip: true;
+                property <length> limit: max(0px,root.count * 52px + 28px - self.height);
+                TouchArea { scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; } }
+                // Keep a small pool of rows around the viewport even in large libraries.
+                property <int> first: clamp(floor(root.result-scroll / 52px) - 4,0,max(0,root.count - 12));
+                for slot in min(12,root.count): hit := Rectangle {
+                    property <int> i: hits.first + slot;
+                    property <Entry> song: root.results[root.row-index(i)];
+                    property <bool> active: i == root.selected;
+                    property <length> size: active ? 68px : 40px;
+                    property <length> gap: i > root.selected ? 28px : 0px;
+                    animate size, gap { duration: root.rapid ? 95ms : 280ms; easing: cubic-bezier(0.18,0.84,0.26,1); }
+                    height: size + 12px; width: 280px;
+                    y: i * 52px + gap - root.result-scroll;
+                    border-radius: 13px; background: active ? #1ed76029 : transparent;
+                    border-width: 1px; border-color: active ? #1ed76099 : transparent;
+                    animate background,border-color { duration: 200ms; }
+                    Rectangle { x: 7px; width: hit.size; height: hit.size; clip: true; border-radius: 8px; background: #ffffff12;
+                        Text { text: "♫"; color: #fff9; horizontal-alignment: center; vertical-alignment: center; }
+                        Image { source: root.category == 5 && song.key == "" ? root.collection-cover : song.art; width: parent.width; height: parent.height; image-fit: contain; }
+                    }
+                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: parent.height/2 - 20px; height: 21px; text: song.title; color: white; font-weight: 600; font-size: 14px; overflow: elide; }
+                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: parent.height/2 + 2px; height: 18px; text: song.artist; color: #ffffffbb; font-size: 12px; overflow: elide; }
+                    rowplay := TouchArea { width: root.tracks-view ? 238px : 280px; mouse-cursor: pointer;
+                        moved => { if self.has-hover && root.direction == 0 { root.selected = i; } }
+                        clicked => { root.submit(i,false); }
+                        scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; }
+                    }
+                    Rectangle { visible: root.tracks-view; x: 247px; width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: plus.has-hover ? #1ed760 : #fffc;
+                        Rectangle { x: 6px; y: 11px; width: 12px; height: 2px; border-radius: 1px; background: plus.has-hover ? #1ed760 : white; }
+                        Rectangle { x: 11px; y: 6px; width: 2px; height: 12px; border-radius: 1px; background: plus.has-hover ? #1ed760 : white; }
+                    }
+                    plus := TouchArea { enabled: root.tracks-view; x: 238px; width: 42px; mouse-cursor: pointer; accessible-role: button; accessible-label: "Lire ensuite " + song.title; clicked => { root.submit(i,true); }
+                        scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; }
+                    }
+                }
+            }
+            Rectangle { y: 278px; height: 1px; background: #ffffff25; }
+            Text { y: 281px; height: 29px; width: 280px; font-size: 12px; color: #ffffffcf; vertical-alignment: center; horizontal-alignment: center;
+                text: root.feedback != "" ? root.feedback : root.library && root.fetching ? "Chargement…" : root.library && root.retry-more ? "Réessayer le chargement" : root.filtering ? root.count + " / " + root.library-total + "   ·   ↵   Lire" : root.category >= 1 && root.category <= 3 ? "↑ ↓   Naviguer           ↵   Ouvrir" : "↑ ↓   Naviguer           ↵   Lire";
+                TouchArea { enabled: root.library && root.retry-more; mouse-cursor: pointer; clicked => { root.more(); } }
+            }
+        }
         Rectangle { x: 260px; y: 9px; width: 34px; height: 34px; border-radius: 17px; background: exitq.has-hover ? #fff3 : #ffffff12;
             Text { text: "×"; font-size: 20px; color: white; vertical-alignment: center; horizontal-alignment: center; }
             exitq := TouchArea { mouse-cursor: pointer; clicked => { root.queue-open = false; } }
         }
         Rectangle { y: 51px; height: 1px; background: #ffffff22; }
-        if root.queue-message != "": Text { width: 238px; text: root.queue-message; wrap: word-wrap; horizontal-alignment: center; color: white; font-size: 13px; }
-        if root.queue-message == "": list := Rectangle {
+        if !root.searching && root.queue-message != "": Text { width: 238px; text: root.queue-message; wrap: word-wrap; horizontal-alignment: center; color: white; font-size: 13px; }
+        if !root.searching && root.queue-message == "": list := Rectangle {
             x: 8px; y: 58px; width: 292px; height: 312px; clip: true;
             property <length> limit: max(0px, root.entries.length * 60px - self.height);
             property <length> cursor;

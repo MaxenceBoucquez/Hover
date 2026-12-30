@@ -9,6 +9,7 @@ pub struct VirtualQueue {
     pub pending: bool,
     pub device: Option<(String, String)>,
     pub request: Option<usize>,
+    fallback: Option<(String, Vec<usize>)>,
     last_position: u64,
     awaiting: Option<(String, Instant)>,
 }
@@ -32,15 +33,36 @@ impl VirtualQueue {
         if id != track || id.is_empty() {
             return false;
         }
-        self.anchor = id;
+        self.replace(&id, rows);
+        true
+    }
+    pub fn replace(&mut self, track: &str, rows: Vec<(i32, String)>) {
+        self.fallback = None;
+        self.anchor = track.to_owned();
         self.rows = rows;
         self.active = true;
         self.pending = true;
         self.request = None;
         self.awaiting = None;
-        true
+    }
+    pub fn install_fallback(&mut self, context: String, track: &str, rows: &[Song]) {
+        self.replace(
+            track,
+            rows.iter()
+                .enumerate()
+                .map(|(i, r)| (i as i32, r.uri.clone()))
+                .collect(),
+        );
+        self.fallback = Some((context, rows.iter().map(|r| r.position).collect()));
+    }
+    pub fn follow_up(&self, index: usize) -> Option<search::FollowUp> {
+        let (context, positions) = self.fallback.as_ref()?;
+        let (original, uri) = self.rows.get(index)?;
+        let position = positions.get(*original as usize)?;
+        search::FollowUp::from_command(&format!("listen:{context}|{position}|{uri}"))
     }
     pub fn reset(&mut self) {
+        self.fallback = None;
         self.active = false;
         self.pending = false;
         self.rows.clear();
@@ -149,7 +171,9 @@ impl VirtualQueue {
             if !uris.iter().all(|u| playable(u)) {
                 return Err(FAILED);
             }
-            let body = serde_json::json!({"uris":uris,"position_ms":0}).to_string();
+            let body = if let Some(plan)=self.follow_up(index).filter(|plan| plan.context != "liked"){
+serde_json::json!({"context_uri":plan.context,"offset":{"position":plan.position},"position_ms":0})
+}else{serde_json::json!({"uris":uris,"position_ms":0})}.to_string();
             checked(
                 http.put(format!("{API}/play"))
                     .query("device_id", target)
