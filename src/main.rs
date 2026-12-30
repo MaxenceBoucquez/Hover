@@ -1,7 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod auth;
-mod soloist;
 mod glass;
+mod search;
+mod soloist;
 #[cfg(windows)]
 mod tray;
 mod virtual_queue;
@@ -51,15 +52,15 @@ fn album_link(item: &Value) -> String {
 }
 fn open_album(link: &str) {
     #[cfg(windows)]
-    if let Some(id) = link.strip_prefix("https://open.spotify.com/album/")
-        && id.len() == 22
-        && id.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
+    if let Some(target) = match link {
+        "https://open.spotify.com/" => Some("spotify:".to_string()),
+        _ => link
+            .strip_prefix("https://open.spotify.com/album/")
+            .filter(|id| valid_id(id))
+            .map(|id| format!("spotify:album:{id}")),
+    } {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        let uri: Vec<u16> = format!("spotify:album:{id}")
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let uri: Vec<u16> = target.encode_utf16().chain([0]).collect();
         let null = std::ptr::null();
         if unsafe {
             ShellExecuteW(
@@ -136,6 +137,7 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
     let mut i = 0;
     let mut on = true;
     let mut virtuals = VirtualQueue::default();
+    let mut extras = Vec::new();
     let mut likes = [false, true, false];
     let mut seconds = 62;
     let mut shuffled = false;
@@ -165,6 +167,64 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
         });
         loop {
             match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(a) if a.starts_with("search:") => {
+                    let (kind, q) = a[7..].split_once(':').unwrap();
+                    if kind == "items" {
+                        let more = q.ends_with(":0");
+                        let rows = (0..12)
+                            .map(|k| Song {
+                                position: k,
+                                title: demo_name(k % 3).into(),
+                                artist: "Hover · Démo".into(),
+                                uri: (k % 3).to_string(),
+                                key: format!("demo:{}", k % 3),
+                            })
+                            .collect();
+                        update(&ui, move |p| {
+                            p.set_has_next(more);
+                            p.set_library_total(24);
+                        });
+                        show_rows(&ui, rows, "", Some(a[7..].into()));
+                        continue;
+                    }
+                    let rows = (0..3)
+                        .filter(|n| {
+                            matches!(kind, "library" | "album" | "playlist")
+                                || (kind == "liked" && likes[*n])
+                                || demo_name(*n)
+                                    .to_lowercase()
+                                    .contains(&q.trim().to_lowercase())
+                                || "hover".contains(&q.to_lowercase())
+                        })
+                        .map(|n| Song {
+                            position: n,
+                            title: demo_name(n).into(),
+                            artist: "Hover · Démo".into(),
+                            uri: n.to_string(),
+                            key: format!("demo:{n}"),
+                        })
+                        .collect();
+                    show_rows(&ui, rows, "", Some(a[7..].into()));
+                    continue;
+                }
+                Ok(a) if a.starts_with("listen:") => {
+                    i = a[7..]
+                        .rsplit('|')
+                        .next()
+                        .unwrap_or_default()
+                        .parse()
+                        .unwrap_or(0);
+                    seconds = 0;
+                    on = true;
+                    virtuals.reset();
+                    virtuals.publish(&ui);
+                    search::finish(&ui, true, "");
+                }
+                Ok(a) if a.starts_with("enqueue:") => {
+                    extras.insert(0, a[8..].parse::<usize>().unwrap_or(0));
+                    search::finish(&ui, false, "");
+                    continue;
+                }
                 Ok(a) if a.starts_with("edit:") => {
                     virtuals.edit(&a[5..], &i.to_string());
                     continue;
@@ -189,15 +249,16 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
                     }
                 }
                 Ok(a) if a == "queue" => {
-                    let rows = (1..=12)
-                        .map(|k| {
-                            let n = (i + k) % 3;
-                            Song {
-                                title: demo_name(n).into(),
-                                artist: "Hover · Démo".into(),
-                                uri: n.to_string(),
-                                key: format!("demo:{n}"),
-                            }
+                    let rows = extras
+                        .iter()
+                        .copied()
+                        .chain((1..=12).map(|k| (i + k) % 3))
+                        .map(|n| Song {
+                            position: n,
+                            title: demo_name(n).into(),
+                            artist: "Hover · Démo".into(),
+                            uri: n.to_string(),
+                            key: format!("demo:{n}"),
                         })
                         .collect();
                     show_queue(&ui, rows, "");
@@ -234,7 +295,11 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
                         seconds = 0
                     }
                     "next" => {
-                        i = next(i, shuffled);
+                        i = if extras.is_empty() {
+                            next(i, shuffled)
+                        } else {
+                            extras.remove(0)
+                        };
                         seconds = 0
                     }
                     "play" => on = true,
@@ -255,6 +320,8 @@ fn preview(ui: slint::Weak<Player>, rx: Receiver<String>) {
                                     }
                                     virtuals.consume(0);
                                     virtuals.publish(&ui);
+                                } else if !extras.is_empty() {
+                                    i = extras.remove(0);
                                 } else if i == 2 && !shuffled && mode == "off" {
                                     on = false;
                                 } else {
@@ -297,6 +364,7 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
         let mut link = String::new();
         let mut current = String::new();
         let mut snapshot = Vec::new();
+        let mut follow: Option<search::FollowUp> = None;
         let mut virtuals = VirtualQueue::default();
         let mut check = Instant::now();
         let mut next_allowed = Instant::now();
@@ -326,7 +394,58 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                     }
                 }
             }
+            if action == "reload-access" {
+                if let Ok((saved_id, new_refresh)) = auth::load()
+                    && saved_id == id
+                {
+                    refresh = new_refresh;
+                    access.clear();
+                }
+                action.clear();
+                continue;
+            }
             let bearer = format!("Bearer {access}");
+            if search::handles(&action) {
+                let result = if Instant::now() < next_allowed {
+                    Err(search::Failure::Message("Patiente avant de réessayer"))
+                } else {
+                    search::execute(&http, &bearer, &action, &ui, &mut virtuals, &current)
+                };
+                let message = match result {
+                    Err(search::Failure::NoDevice) => "Active Hover dans Spotify Connect",
+                    Err(search::Failure::Unauthorized) if !retried => {
+                        retried = true;
+                        access.clear();
+                        continue;
+                    }
+                    Err(search::Failure::Unauthorized) => "Reconnecte ton compte",
+                    Err(search::Failure::Wait(until)) => {
+                        next_allowed = until;
+                        "Patiente avant de réessayer"
+                    }
+                    Err(search::Failure::Message(m)) => m,
+                    Ok(()) => {
+                        if action.starts_with("listen:") {
+                            follow = search::FollowUp::from_command(&action);
+                        }
+                        if action.starts_with("listen:") && virtuals.active {
+                            virtuals.reset();
+                            virtuals.publish(&ui);
+                        }
+                        ""
+                    }
+                };
+                if let Some(q) = action.strip_prefix("search:") {
+                    if !message.is_empty() {
+                        show_rows(&ui, vec![], message, Some(q.into()));
+                    }
+                } else {
+                    search::finish(&ui, action.starts_with("listen:"), message);
+                }
+                retried = false;
+                action.clear();
+                continue;
+            }
             if let Some(edit) = action.strip_prefix("edit:") {
                 if !virtuals.edit(edit, &current) {
                     virtuals.reset();
@@ -336,6 +455,11 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
             } else if virtuals.active && (action == "next" || action.starts_with("pick:")) {
                 virtuals.request = virtuals.index(&action);
                 action.clear();
+            }
+            if action == "queue" && virtuals.active {
+                action.clear();
+                update(&ui, |p| p.set_queue_message("".into()));
+                continue;
             }
             if action == "queue" {
                 if Instant::now() < next_allowed {
@@ -525,6 +649,7 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                         update(&ui, |p| p.set_track("".into()));
                         update(&ui, |p| {
                             p.set_song("".into());
+
                             p.set_playing(false);
                             p.set_shuffled(false);
                             p.set_looping("off".into());
@@ -591,6 +716,28 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                             })
                             .unwrap_or_default()
                             .to_owned();
+                        if let Some(plan) = follow.take() {
+                            if plan.deadline > Instant::now() && !virtuals.active {
+                                if !plan.matches(&track) || !on {
+                                    follow = Some(plan);
+                                    delay = 550;
+                                } else {
+                                    match plan.check(&http, &bearer) {
+                                        Ok(rows) if !rows.is_empty() => {
+                                            virtuals.install_fallback(plan.context, &track, &rows);
+                                            update(&ui, |p| p.set_edited(true));
+                                            show_queue(&ui, rows, "");
+                                        }
+                                        Err(search::Failure::Wait(until)) => next_allowed = until,
+                                        Err(_) => {
+                                            follow = Some(plan);
+                                            delay = 1500;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
                         if virtuals.observe(&data, &track) {
                             virtuals.publish(&ui);
                         }
@@ -605,8 +752,13 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                                 .take()
                                 .or_else(|| (due == Some(0)).then_some(0))
                             {
+                                let next_plan = virtuals.follow_up(index);
                                 match virtuals.send(&http, &bearer, index) {
                                     Ok(()) => {
+                                        if next_plan.is_some() {
+                                            follow = next_plan;
+                                            virtuals.reset();
+                                        }
                                         virtuals.publish(&ui);
                                         thread::sleep(Duration::from_millis(330));
                                     }
@@ -732,6 +884,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         auth::forget();
         return Ok(());
     }
+    #[cfg(windows)]
+    if !demo && !tray::claim_instance()? {
+        return Ok(());
+    }
     let ui = Player::new()?;
     ui.set_status("Colle le Client ID de ton application Spotify".into());
     if !demo && let Ok((id, _)) = auth::load() {
@@ -843,6 +999,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         p.set_edited(true);
         p.set_entries(slint::ModelRc::new(slint::VecModel::from(rows)));
     });
+    let debounce = slint::Timer::default();
     ui.on_action(move |a| {
         let p = weak.unwrap();
         match a.as_str() {
@@ -856,6 +1013,103 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "dock" => {
                 p.set_queue_open(false);
                 p.set_moving(true);
+            }
+            "permissions" if !demo && !p.get_authorizing() => {
+                p.set_authorizing(true);
+                let weak = p.as_weak();
+                let sender = tx.clone();
+                thread::spawn(move || {
+                    let ok = auth::load().ok().is_some_and(|(id, _)| {
+                        let http: ureq::Agent = ureq::Agent::config_builder()
+                            .timeout_global(Some(Duration::from_secs(12)))
+                            .build()
+                            .into();
+                        auth::token(&http, &id, &mut String::new()).is_ok()
+                    });
+                    if ok {
+                        let _ = sender.send("reload-access".into());
+                    }
+                    update(&weak, move |p| {
+                        p.set_authorizing(false);
+                        if p.get_category() == 3 {
+                            if ok {
+                                p.invoke_action("library".into());
+                            } else {
+                                p.set_feedback("Autorisation non obtenue".into());
+                            }
+                        }
+                    });
+                });
+            }
+            "filter" => {
+                search::filter(&p);
+            }
+            "more" => {
+                let _ = tx.send(format!("search:{}", search::request_key(&p)));
+            }
+            "library" => {
+                debounce.stop();
+                p.set_matches(Default::default());
+                p.set_page(0);
+                p.set_fetching(true);
+                p.set_retry_more(false);
+                p.set_has_next(false);
+                p.set_results(Default::default());
+                p.set_selected(0);
+                p.set_result_scroll(0.);
+                p.set_feedback("".into());
+                p.set_result_message("Chargement…".into());
+                let _ = tx.send(format!("search:{}", search::request_key(&p)));
+            }
+            a if a.starts_with("search:") => {
+                debounce.stop();
+                p.set_results(Default::default());
+                p.set_selected(0);
+                p.set_result_scroll(0.);
+                p.set_feedback("".into());
+                p.set_result_message("Recherche…".into());
+                if !a[7..].trim().is_empty() {
+                    let send = tx.clone();
+                    let command =
+                        format!("search:{}:{}", search::category(p.get_category()), &a[7..]);
+                    debounce.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(300),
+                        move || {
+                            let _ = send.send(command.clone());
+                        },
+                    );
+                } else {
+                    p.set_result_message("Saisis une recherche".into());
+                }
+            }
+            a if a.starts_with("enqueue:") && p.get_edited() => {
+                use slint::Model;
+                let mut rows: Vec<_> = p.get_entries().iter().collect();
+                if let Some(mut item) = p.get_results().iter().find(|r| r.uri.as_str() == &a[8..]) {
+                    item.original = rows.iter().map(|r| r.original).max().unwrap_or(-1) + 1;
+                    rows.insert(0, item);
+                    let _ = tx.send(virtual_queue::edit_command(&p, &rows));
+                    p.set_entries(slint::ModelRc::new(slint::VecModel::from(rows)));
+                    p.set_scroll_y(0.);
+                    p.set_queue_message("".into());
+                    p.set_feedback("En lecture juste après".into());
+                }
+                p.set_submitting(false);
+            }
+            a if a.starts_with("enqueue:") && !demo => {
+                use slint::Model;
+                if let Some(item) = p.get_results().iter().find(|r| r.uri.as_str() == &a[8..]) {
+                    let data = serde_json::json!([
+                        item.uri.as_str(),
+                        item.title.as_str(),
+                        item.artist.as_str(),
+                        item.key.as_str()
+                    ]);
+                    let _ = tx.send(format!("enqueue:{data}"));
+                } else {
+                    p.set_submitting(false);
+                }
             }
             "dashboard" => {
                 let _ = auth::open("https://developer.spotify.com/dashboard");
@@ -1132,7 +1386,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.show()?;
     #[cfg(windows)]
     dock(&ui, false);
-    let _hover = glass::install(&ui, smoke);
+    let test_search = demo && std::env::args().any(|a| a == "--search-test");
+    let _hover = glass::install(&ui, smoke || test_search);
+    if test_search {
+        search::smoke(&ui);
+    }
     slint::run_event_loop()?;
     Ok(())
 }
@@ -1191,6 +1449,7 @@ fn demo_name(i: usize) -> &'static str {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Song {
+    position: usize,
     title: String,
     artist: String,
     uri: String,
@@ -1234,6 +1493,7 @@ fn queue_items(v: &Value) -> Option<Vec<Song>> {
                     .unwrap_or_default()
                     .into();
                 Some(Song {
+                    position: 0,
                     title,
                     artist,
                     uri,
@@ -1259,22 +1519,64 @@ fn thumbnail(agent: &ureq::Agent, key: &str) -> Option<image::RgbaImage> {
     )
 }
 fn show_queue(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
+    show_rows(ui, rows, msg, None);
+}
+fn show_rows(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str, query: Option<String>) {
     use slint::Model;
+    static SEARCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static GENERATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     use std::sync::atomic::Ordering::Relaxed;
-    let generation = GENERATION.fetch_add(1, Relaxed) + 1;
+    let counter = if query.is_some() {
+        &SEARCH
+    } else {
+        &GENERATION
+    };
+    let append = query.as_deref().is_some_and(|q| {
+        ["liked:", "items:", "library:"]
+            .iter()
+            .any(|prefix| q.starts_with(prefix))
+            && !q.ends_with(":0")
+    });
+    let generation = if append {
+        counter.load(Relaxed)
+    } else {
+        counter.fetch_add(1, Relaxed) + 1
+    };
     let mut keys = Vec::new();
     for row in &rows {
         if !row.key.is_empty() && !keys.contains(&row.key) {
             keys.push(row.key.clone());
         }
     }
+    let searching = query.is_some();
     update(ui, move |p| {
-        if !p.get_queue_open() {
+        if query
+            .as_ref()
+            .is_some_and(|q| search::request_key(&p) != *q)
+            || (!searching && !p.get_queue_open() && !p.get_edited())
+        {
             return;
         }
-        let message = if msg.is_empty() && rows.is_empty() {
-            "La file est vide"
+        if searching {
+            p.set_fetching(false);
+            if append && !msg.is_empty() {
+                p.set_retry_more(true);
+                p.set_has_next(false);
+                p.set_page((p.get_page() - 1).max(0));
+                p.set_feedback(msg.into());
+                return;
+            }
+        }
+        let message = if msg.is_empty() && rows.is_empty() && !(searching && p.get_has_next()) {
+            if searching && p.get_category() >= 4 {
+                "Aucun titre disponible ici"
+            } else if searching && p.get_category() == 3 {
+                "Aucune playlist accessible"
+            } else if searching {
+                "Aucun résultat"
+            } else {
+                "La file est vide"
+            }
         } else {
             msg
         };
@@ -1282,7 +1584,11 @@ fn show_queue(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
             .into_iter()
             .enumerate()
             .map(|(index, r)| Entry {
-                original: index as i32,
+                original: if searching {
+                    r.position as i32
+                } else {
+                    index as i32
+                },
                 title: r.title.into(),
                 artist: r.artist.into(),
                 key: r.key.into(),
@@ -1290,6 +1596,23 @@ fn show_queue(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
                 art: Image::default(),
             })
             .collect::<Vec<_>>();
+        if searching {
+            if append {
+                let model = p.get_results();
+                if let Some(list) = model.as_any().downcast_ref::<slint::VecModel<Entry>>() {
+                    list.extend(entries);
+                    search::filter(&p);
+                    if list.row_count() == 0 && !p.get_has_next() {
+                        p.set_result_message(message.into());
+                    }
+                    return;
+                }
+            }
+            p.set_results(slint::ModelRc::new(slint::VecModel::from(entries)));
+            p.set_result_message(message.into());
+            search::filter(&p);
+            return;
+        }
         p.set_entries(slint::ModelRc::new(slint::VecModel::from(entries)));
         p.set_scroll_y(0.);
         p.set_origin(-1);
@@ -1305,15 +1628,21 @@ fn show_queue(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
             .build()
             .into();
         for key in keys {
-            if generation != GENERATION.load(Relaxed) {
+            if generation != counter.load(Relaxed) {
                 break;
             }
             if let Some(pic) = thumbnail(&agent, &key) {
                 update(&weak, move |p| {
-                    if !p.get_queue_open() || generation != GENERATION.load(Relaxed) {
+                    if (!searching && !p.get_queue_open() && !p.get_edited())
+                        || generation != counter.load(Relaxed)
+                    {
                         return;
                     }
-                    let entries = p.get_entries();
+                    let entries = if searching {
+                        p.get_results()
+                    } else {
+                        p.get_entries()
+                    };
                     let art = glass::image(&pic);
                     for i in 0..entries.row_count() {
                         if let Some(mut row) = entries.row_data(i)

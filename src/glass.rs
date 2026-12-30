@@ -57,10 +57,18 @@ pub fn install(ui: &Player, smoke: bool) -> slint::Timer {
             };
             let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
             if styled != Some(hwnd) {
-                // winit creates the native handle after show(). Keep normal focus and topmost flags.
+                // winit retains WS_CAPTION even without decorations. Region changes
+                // can expose a native tool caption for one frame.
+                crate::tray::install(hwnd, smoke);
                 unsafe {
+                    let base = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+                    SetWindowLongW(hwnd, GWL_STYLE, crate::tray::frameless(base) as i32);
                     let old = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    let style = (old | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+                    let style = (old | WS_EX_TOOLWINDOW)
+                        & !(WS_EX_APPWINDOW
+                            | WS_EX_WINDOWEDGE
+                            | WS_EX_CLIENTEDGE
+                            | WS_EX_DLGMODALFRAME);
                     SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32);
                     SetWindowPos(
                         hwnd,
@@ -81,8 +89,13 @@ pub fn install(ui: &Player, smoke: bool) -> slint::Timer {
                     }
                 }
                 styled = Some(hwnd);
-                crate::tray::install(hwnd, smoke);
             }
+            if smoke {
+                let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+                assert_eq!(style & (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME), 0);
+                assert_ne!(style & WS_POPUP, 0);
+            }
+            crate::tray::check_relaunch(hwnd);
             let scale = p.window().scale_factor();
             let pos = p.window().position();
             if !p.get_panel_visible() && !p.get_moving() {

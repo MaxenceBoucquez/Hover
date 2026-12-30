@@ -1,7 +1,13 @@
 # Run from PowerShell. Soloist prompts for the private key directly.
 [CmdletBinding()]
-param([string]$SoloistPath = "$PSScriptRoot\target\soloist-check\soloist.exe")
+param([string]$SoloistPath)
 $ErrorActionPreference = 'Stop'
+if (-not $SoloistPath) {
+    $SoloistPath = Join-Path $env:LOCALAPPDATA 'Hover\Soloist\soloist.exe'
+    if (-not (Test-Path -LiteralPath $SoloistPath -PathType Leaf)) {
+        $SoloistPath = "$PSScriptRoot\target\soloist-check\soloist.exe"
+    }
+}
 $source = (Resolve-Path -LiteralPath $SoloistPath).Path
 function Assert-SpotifySignature([string]$FilePath) {
     $signature = Get-AuthenticodeSignature -LiteralPath $FilePath

@@ -111,7 +111,7 @@ fn authorize(id: &str, verifier: &str) -> Result<String> {
         ("redirect_uri", REDIRECT),
         (
             "scope",
-            "user-read-playback-state user-modify-playback-state user-library-read user-library-modify",
+            "user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-read-private playlist-read-collaborative",
         ),
         ("state", &state),
         ("code_challenge_method", "S256"),
