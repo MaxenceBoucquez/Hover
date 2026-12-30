@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod auth;
+mod soloist;
 mod glass;
 #[cfg(windows)]
 mod tray;
@@ -1127,6 +1128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     ui.set_portable(!cfg!(windows));
+    let _local_device = if demo { None } else { soloist::watch(&ui) };
     ui.show()?;
     #[cfg(windows)]
     dock(&ui, false);

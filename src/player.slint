@@ -100,6 +100,8 @@ export component Player inherits Window {
     in-out property <int> favorite: -1;
     in property <string> artist;
     in property <string> status;
+    in property <string> local-hint;
+    private property <string> subtitle: root.track == "" && root.local-hint != "" && root.status == "Lance un titre dans Spotify" ? root.local-hint : (root.status == "" ? root.artist : root.status);
     in property <bool> playing;
     in-out property <bool> shuffled;
     in-out property <string> looping: "off";
@@ -143,7 +145,7 @@ export component Player inherits Window {
                 Image { width: 50px; height: 50px; source: root.cover; image-fit: contain; }
             }
             Marquee { x: 71px; y: 12px; width: 140px; height: 21px; size: 15px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 0; }
-            Text { x: 71px; y: 35px; width: 164px; color: #ffffffc9; font-size: 12px; text: root.status == "" ? root.artist : root.status; overflow: elide; }
+            Text { x: 71px; y: 35px; width: 164px; color: #ffffffc9; font-size: 12px; text: root.subtitle; overflow: elide; }
             for n in 3: Rectangle { x: 216px + 5px * n; y: 23px - self.height / 2; width: 3px; height: !root.playing ? 3px : n == 1 ? 14px : 8px; border-radius: 2px; background: #fffd; }
         }
         if root.ribbon > 0: Rectangle {
@@ -176,7 +178,7 @@ export component Player inherits Window {
             opacity: max(0, root.reveal * 3 - 2 - root.ribbon * 4);
 
             Marquee { x: 16px; y: 9px; width: root.track == "" ? 178px : 140px; height: 24px; size: 17px; label: root.song == "" ? "Spotify" : root.song; visible-title: root.reveal == 1; }
-            Text { x: 16px; y: 34px; width: root.track == "" ? 178px : 140px; text: root.status == "" ? root.artist : root.status; color: #ffffffcd; font-size: 13px; overflow: elide; }
+            Text { x: 16px; y: 34px; width: root.track == "" ? 178px : 140px; text: root.subtitle; color: #ffffffcd; font-size: 13px; overflow: elide; }
             Rectangle {
                 x: root.track == "" ? 198px : 160px; y: 3px; width: 38px; height: 38px; border-radius: 19px;
                 background: qbtn.has-hover || root.queue-open ? #ffffff22 : transparent;
