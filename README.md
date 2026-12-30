@@ -2,7 +2,7 @@
   <img src="docs/logo.png" width="82" alt="Hover">
   <h1>Hover</h1>
   <p><strong>Your music, one hover away.</strong></p>
-  <p>Windows 10 &amp; 11 · x64 · Rust + Slint · French interface</p>
+  <p>Windows · macOS · Linux · Rust + Slint · French interface</p>
   <p><a href="#install">Install</a> · <a href="#connect-spotify">Connect Spotify</a> · <a href="#controls">Controls</a> · <a href="#how-the-queue-works">Queue</a></p>
   <img src="docs/compact.png" width="248" alt="Compact player showing the cover, track and artist">
   <p>Hover to expand. Move away to tuck it back into the corner.</p>
@@ -10,34 +10,40 @@
   <p><sub>Offline demo with generated artwork and fictional tracks</sub></p>
 </div>
 
-Hover is an independent, always-on-top remote for Spotify Connect. Control the music on your PC, phone or speaker without switching windows. The player picks up colors from the album cover and stays out of Alt+Tab.
+Hover is an independent, always-on-top remote for Spotify Connect. Control the music on your PC, phone or speaker without switching windows. The player picks up colors from the album cover. On Windows it stays out of Alt+Tab.
 
 ## Install
 
-**Build from source.** This project has no signed installer or Microsoft Store release yet. The steps below build the app locally. You can try the interface without a Spotify account.
+### Choose a test installer
 
-### 1. Install the build tools
+Open [Desktop installer tests](https://github.com/MaxenceBoucquez/Hover/actions/workflows/installers.yml), sign in to GitHub and select a successful run. Under **Artifacts**, download the ZIP for your computer and extract it. Test artifacts expire after seven days. No public release has been published.
 
-- Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022). Select **Desktop development with C++**, the x64 MSVC tools and a Windows SDK.
-- Install [Rust stable](https://rustup.rs/) with the default Windows MSVC toolchain and [Git for Windows](https://git-scm.com/download/win).
-- Open a new PowerShell window.
+| Computer | Artifact | Installer |
+| --- | --- | --- |
+| Windows 10 or 11 x64 | Hover-test-windows-2022 | Hover-Windows-x64-Setup.exe |
+| Mac with Apple silicon | Hover-test-macos-15 | Hover-macOS-arm64.pkg |
+| Mac with Intel CPU | Hover-test-macos-15-intel | Hover-macOS-x86_64.pkg |
+| Ubuntu 22.04 amd64 | Hover-test-ubuntu-22.04 | Hover-Linux-amd64.deb |
 
-### 2. Build and launch
+**These packages are for testing.** Windows and macOS builds lack trusted publisher signatures. The Mac app is signed ad hoc and has not been notarized. If the OS blocks installation, keep its protections enabled and build locally instead.
 
-~~~powershell
-git clone https://github.com/MaxenceBoucquez/Hover.git
-Set-Location Hover
-cargo build --release --locked
-.\target\release\hover.exe
+- **Windows** — Run the setup wizard and open Hover from Start.
+- **macOS** — Check Apple menu → About This Mac to choose your package. The package targets Applications.
+- **Linux** — From the folder containing the package, run `sudo apt install ./Hover-Linux-amd64.deb` and open Hover from the desktop launcher. Other Debian-based distributions may need different dependencies.
+
+Windows has the tray menu and launch-at-sign-in integration. On Mac and Linux, use the close button to quit. Window placement and always-on-top behavior depend on the desktop environment, especially under Wayland.
+
+### Build from source
+
+Install [Rust stable](https://rustup.rs/) and Git. On Windows use the MSVC toolchain and Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libdbus-1-dev libxkbcommon-x11-0 libgl1 libegl1 xdg-utils`.
+
+~~~sh
+git clone --branch feature/desktop-installers https://github.com/MaxenceBoucquez/Hover.git
+cd Hover
+cargo run --release --locked -- --demo
 ~~~
 
-The first build downloads dependencies and may take several minutes. For a silent preview, run the following command instead of the last line.
-
-~~~powershell
-.\target\release\hover.exe --demo
-~~~
-
-For a permanent shortcut, copy the built file to a stable location before enabling launch at sign-in. To update, quit the player, run `git pull --ff-only` and rebuild. Replace the copy if you moved it.
+The first build downloads dependencies. The silent demo needs no Spotify account. Run `cargo run --release --locked` for live playback.
 
 ## Connect Spotify
 
@@ -68,7 +74,7 @@ You need Spotify Premium for playback controls and an active Spotify Connect dev
 | Left-click the green and black tray icon | Hide or show the player |
 | Right-click the tray icon | Toggle **Lancer au démarrage** or quit |
 
-If the icon is missing, check the hidden icons near the Windows clock. The window’s close button also quits the app.
+The tray controls are Windows-only. If the icon is missing, check the hidden icons near the Windows clock. The window’s close button also quits the app.
 
 ## How the queue works
 
@@ -80,20 +86,20 @@ Switching devices on the same song keeps the selection. Choosing another song in
 
 ## Privacy and troubleshooting
 
-Hover uses OAuth with PKCE and a temporary loopback listener. It requests `user-read-playback-state`, `user-modify-playback-state`, `user-library-read` and `user-library-modify`. Windows DPAPI protects the refresh token under `%LOCALAPPDATA%\Hover` for the current Windows user.
+Hover uses OAuth with PKCE and a temporary loopback listener. It requests `user-read-playback-state`, `user-modify-playback-state`, `user-library-read` and `user-library-modify`. Windows DPAPI protects the refresh token under `%LOCALAPPDATA%\Hover` for the current Windows user. macOS uses Keychain and Linux uses Secret Service. If the vault is unavailable, the session stays in memory.
 
 - **Sign-in fails** — Check the redirect URI character for character, including the port. Confirm that your account has access to the developer app.
 - **No playback** — Start a song in Spotify and select an available device.
-- **Sign out** — Quit the player and run `.\target\release\hover.exe --logout`. You can also [revoke access in Spotify](https://www.spotify.com/account/apps/).
-- **Remove the app** — Disable launch at sign-in, sign out, then delete your local build and shortcuts.
+- **Sign out** — Quit the player and run `.\target\release\hover.exe --logout`. On Linux or macOS run the built binary with `--logout`. You can also [revoke access in Spotify](https://www.spotify.com/account/apps/).
+- **Remove the app** — Sign out and uninstall Hover from Windows Settings, remove Hover.app from Applications, or run `sudo apt remove hover-spotify-remote` on Ubuntu.
 
 ## Development
 
 ~~~powershell
 cargo test --locked
-cargo run --locked -- --demo --smoke-test
+cargo run --locked -- --demo --launch-test
 ~~~
 
-The graphical smoke test needs an interactive Windows desktop. It runs on simulated tracks without changing your Spotify library. See [Windows packaging](DISTRIBUTION.md) for MSIX instructions.
+The graphical smoke test needs an interactive Windows desktop. It runs on simulated tracks without changing your Spotify library. For the Windows interaction test use `cargo run --locked -- --demo --smoke-test`. See [packaging instructions](DISTRIBUTION.md).
 
 Hover is an independent project. It is not affiliated with or endorsed by Spotify.

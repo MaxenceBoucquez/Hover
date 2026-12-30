@@ -1,4 +1,20 @@
-# Packaging Hover for Windows
+# Packaging Hover
+
+The [test workflow](.github/workflows/installers.yml) builds on native runners. No signing keys are checked in. Artifacts are temporary, with no automatic release or publication.
+
+Start with `cargo build --release --locked` on each target machine. Run the matching packaging script from the project root.
+
+| Target | Tool | Command |
+| --- | --- | --- |
+| Windows x64 | Inno Setup 6 | `./packaging/windows.ps1` |
+| macOS, native CPU | Xcode command line tools | `bash packaging/macos.sh` |
+| Ubuntu amd64 | dpkg-deb | `bash packaging/linux.sh` |
+
+For a local download chooser, place the four extracted files together, copy `docs/downloads.html` to `index.html`, add `docs/logo.png` as `logo.png` and generate `SHA256SUMS.txt` over the installers. Open the HTML page locally. Do not publish these test packages as signed releases.
+
+For public distribution, test on clean machines, sign the Windows installer and app, sign and notarize the Mac app and package, and regenerate checksums after signing. The Windows Store path below is separate.
+
+## Optional Windows MSIX
 
 The repository ships source code. The MSIX manifest uses a provisional identity and the package is unsigned. Do not distribute a test package as a trusted installer.
 
