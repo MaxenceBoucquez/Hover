@@ -25,6 +25,21 @@ component Marquee inherits Rectangle {
     }
 }
 
+component Spinner inherits Rectangle {
+    in property <bool> active;
+    property <int> phase;
+    width: 18px; height: 18px;
+    Timer { interval: 75ms; running: root.active; triggered => { root.phase = root.phase == 7 ? 0 : root.phase + 1; } }
+    Rectangle { x: 7px; y: 0px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 0 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 12px; y: 2px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 1 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 14px; y: 7px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 2 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 12px; y: 12px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 3 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 7px; y: 14px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 4 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 2px; y: 12px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 5 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 0px; y: 7px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 6 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+    Rectangle { x: 2px; y: 2px; width: 4px; height: 4px; border-radius: 2px; opacity: root.phase == 7 ? 1 : 0.22; animate opacity { duration: 70ms; } }
+}
+
 component Control inherits Rectangle {
 
     in property <bool> major;
@@ -55,6 +70,7 @@ export component Player inherits Window {
     in property <image> cover;
     in property <image> haze;
     in property <image> lens;
+    in property <image> volume-glass;
     in property <image> pill;
     in property <float> light;
     in-out property <bool> moving;
@@ -86,6 +102,8 @@ export component Player inherits Window {
     in-out property <string> filter-text;
     in property <[int]> matches;
     property <bool> filtering: category >= 4 && filter-text != "";
+    in-out property <bool> private-access-needed;
+    in-out property <int> context-row: -1;
     property <int> count: filtering ? matches.length : results.length;
     pure function row-index(i:int) -> int { return filtering ? matches[i] : i; }
     function filter-now() {
@@ -177,7 +195,21 @@ export component Player inherits Window {
         }
     }
     in-out property <string> queue-message;
-    in property <[Entry]> entries;
+    in-out property <[Entry]> entries;
+    in-out property <[Entry]> pending-entries;
+    in-out property <bool> queue-advance-pending;
+    in-out property <float> queue-advance: 0;
+    animate queue-advance { duration: 230ms; easing: cubic-bezier(0.18, 0.84, 0.26, 1); }
+    Timer {
+        interval: 235ms; running: root.queue-advance-pending;
+        triggered => {
+            root.queue-advance-pending = false;
+            root.entries = root.pending-entries;
+            root.queue-advance = 0;
+            root.scroll-y = min(root.scroll-y, max(0px, root.entries.length * 60px - 312px));
+        }
+    }
+    changed queue-advance-pending => { if queue-advance-pending { root.queue-advance = 1; } }
     in-out property <bool> edited;
     in-out property <int> origin: -1;
     in-out property <length> scroll-y;
@@ -194,7 +226,9 @@ export component Player inherits Window {
     Timer { interval: 200ms; running: root.settling; triggered => { root.finish-motion(); } }
     changed queue-open => { root.stop-repeat(); root.finish-motion(); }
     changed searching => { root.stop-repeat(); }
-    changed track => { if queue-open && !searching && !edited { root.action("queue"); } }
+    changed track => { if queue-open && !searching && !edited { root.action("queue:advance"); } }
+    changed result-scroll => { root.context-row = -1; }
+    changed category => { root.context-row = -1; }
     changed reveal => { if reveal < 0.9 { queue-open = false; } }
     changed setup => { if setup { queue-open = false; } }
     in property <string> track;
@@ -259,7 +293,6 @@ export component Player inherits Window {
             Rectangle { background: @linear-gradient(180deg, #ffffff70, transparent 18%, transparent 82%, #ffffff70); }
         }
         drag := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; }
-            mouse-cursor: move;
             moved => { if self.pressed && !root.moving {root.move-by((self.mouse-x - self.pressed-x)/1px,(self.mouse-y - self.pressed-y)/1px);} }
             double-clicked => { root.action("open"); } pointer-event(e) => {if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {root.action("dock");}}
         }
@@ -343,15 +376,37 @@ export component Player inherits Window {
                         }
                     }
                 }
-                Rectangle { height: scrub.has-hover || root.seeking ? 6px : 3px; border-radius: 3px; background: #ffffff40;
-                    animate height { duration: 100ms; }
-                    fillbar := Rectangle { x: 0px; width: parent.width * (root.seeking ? scrub.fraction : root.progress); background: white; border-radius: 3px; }
-                    if root.seeking || scrub.has-hover: Rectangle { width: 11px; height: 11px; border-radius: 6px; background: white; x: fillbar.width - 5.5px; }
+                property <bool> engaged: self.has-hover || root.seeking;
+                property <float> level: clamp(root.seeking ? self.fraction : root.progress, 0, 1);
+                animate level { duration: root.seeking || !root.playing ? 0ms : 180ms; easing: ease-out; }
+                rail := Rectangle {
+                    width: 216px; height: scrub.engaged ? 8px : 4px; border-radius: self.height / 2;
+                    background: #10131859; border-width: 0.5px; border-color: #ffffff50;
+                    animate height { duration: 180ms; easing: ease-out; }
+                    Rectangle {
+                        x: 0px; width: parent.width * scrub.level; height: parent.height;
+                        border-radius: parent.height / 2; background: scrub.engaged ? #1ed760 : #fffffff5;
+                        animate background { duration: 155ms; }
+                    }
+                    Rectangle {
+                        width: root.seeking ? 16px : scrub.engaged ? 12px : 6px; height: self.width;
+                        x: parent.width * scrub.level - self.width / 2; border-radius: self.width / 2;
+                        background: white; drop-shadow-color: #0006; drop-shadow-blur: 4px;
+                        animate width { duration: 155ms; easing: ease-out; }
+                    }
                 }
-                if scrub.has-hover || root.seeking: Rectangle {
+                Rectangle {
                     property <int> secs: floor(root.duration * scrub.fraction / 1000);
-                    x: clamp(scrub.mouse-x - 25px,0px,166px); y: -21px; width: 50px; height: 24px; border-radius: 12px; background: #120e1df2;
-                    Text { text: floor(parent.secs / 60) + ":" + (mod(parent.secs,60)<10 ? "0" : "") + mod(parent.secs,60); color: white; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                    property <int> left: max(0, floor(root.duration / 1000) - self.secs);
+                    x: clamp(scrub.mouse-x - 53px,0px,110px); y: scrub.engaged ? -25px : -16px;
+                    width: 106px; height: 28px; border-radius: 14px; clip: true;
+                    opacity: scrub.engaged ? 1 : 0;
+                    animate opacity, y { duration: 135ms; easing: ease-out; }
+                    Image { source: root.lens; image-fit: fill; width: parent.width; height: parent.height; }
+                    Rectangle { background: #080e14ae; border-radius: 14px; border-width: 1px; border-color: #ffffff52; }
+                    Text { x: 2px; width: 48px; text: floor(parent.secs / 60) + ":" + (mod(parent.secs,60)<10 ? "0" : "") + mod(parent.secs,60); color: white; font-weight: 600; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                    Rectangle { x: 51px; width: 1px; height: 12px; background: #ffffff55; }
+                    Text { x: 53px; width: 50px; text: "−" + floor(parent.left / 60) + ":" + (mod(parent.left,60)<10 ? "0" : "") + mod(parent.left,60); color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 }
             }
             Rectangle { x: 8px; y: 68px; width: 232px; height: 56px; border-radius: 28px; clip: true;
@@ -385,11 +440,26 @@ export component Player inherits Window {
             x: 207px; y: 9px; width: 32px; height: 32px; border-radius: 16px; background: #1118;
             Text { text: "×"; font-size: 19px; color: white; horizontal-alignment: center; vertical-alignment: center; }
         }
-        if root.meter && !root.moving: Rectangle {
-            width: 166px; height: 36px; y: 16px; border-radius: 18px; background: #100e1ce6;
-            Text { text: root.volume < 0 ? "Volume indisponible" : "Volume   " + root.volume + " %"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-            if root.volume >= 0: Rectangle { width: 118px; y: 29px; height: 2px; background: #fff4;
-                Rectangle { x: 0px; width: parent.width * root.volume / 100; background: white; }
+        volume-hud := Rectangle {
+            property <bool> shown: root.meter && !root.moving;
+            property <float> level: max(0, root.volume) / 100;
+            animate level { duration: 130ms; easing: ease-out; }
+            opacity: shown ? 1 : 0;
+            width: 178px; height: 40px; y: shown ? 14px : 4px; border-radius: 20px; clip: true;
+            animate opacity, y { duration: 190ms; easing: cubic-bezier(0.18,0.84,0.26,1); }
+            Image { source: root.volume-glass; width: 178px; height: 40px; image-fit: fill; }
+            Rectangle { border-radius: 20px; background: #090f1499; border-width: 1px; border-color: #ffffff59; }
+            if root.volume < 0: Text { text: "Volume indisponible"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+            if root.volume >= 0: Rectangle {
+                Image { x: 13px; width: 18px; height: 18px; source: @image-url("speaker.svg"); }
+                for n in 19: Rectangle {
+                    x: 39px + n * 4.65px; width: 3px; border-radius: 1.5px;
+                    property <bool> lit: volume-hud.level * 19 > n;
+                    height: lit ? 9px + n * 0.48px : 6px;
+                    background: lit ? (n >= 15 ? #65f59b : white) : #ffffff50;
+                    animate height, background { duration: 110ms; easing: ease-out; }
+                }
+                Text { x: 129px; width: 40px; text: round(volume-hud.level * 100) + " %"; color: white; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
         closearea := TouchArea { scroll-event(e) => { root.scroll(e.delta-y); return accept; } enabled: root.reveal == 1; x: 207px; y: 9px; width: 32px; height: 32px; mouse-cursor: pointer; clicked => {root.action("quit");} }
@@ -431,7 +501,7 @@ export component Player inherits Window {
             property <bool> in-library: root.library;
             changed in-library => { if root.library { search.focus(); } else { input.focus(); } }
             capture-key-pressed(e) => {
-                if e.text == Key.Escape { if root.filtering { root.filter-text = ""; root.filter-now(); } else if root.category >= 4 { root.back-to-list(); } else { root.queue-open = false; } return accept; }
+                if e.text == Key.Escape { if root.context-row >= 0 { root.context-row = -1; } else if root.filtering { root.filter-text = ""; root.filter-now(); } else if root.category >= 4 { root.back-to-list(); } else { root.queue-open = false; } return accept; }
                 if root.library && e.text == Key.Return { root.submit(root.selected,false); return accept; }
                 if e.text == Key.DownArrow || e.text == Key.UpArrow {
                     if root.direction == 0 {
@@ -476,8 +546,8 @@ export component Player inherits Window {
                 if root.category == 3: Text { x: 5px; y: 44px; height: 24px; color: #fffc; font-weight: 600; font-size: 12px; vertical-alignment: center;
                     text: (root.category == 3 ? "Mes playlists" : "Mes titres") + (root.library-total > 0 ? "  ·  " + root.library-total : "");
                 }
-                if root.category == 3: Text {
-                    x: 145px; y: 44px; width: 130px; height: 24px; text: root.authorizing ? "Validation…" : "Accès privé ↗";
+                if root.category == 3 && root.private-access-needed: Text {
+                    x: 145px; y: 44px; width: 130px; height: 24px; text: root.authorizing ? "Validation…" : "Autoriser l’accès ↗";
                     horizontal-alignment: right; vertical-alignment: center; font-size: 12px; color: #72ed9c;
                     TouchArea { mouse-cursor: pointer; enabled: !root.authorizing; clicked => { root.action("permissions"); } }
                 }
@@ -528,14 +598,15 @@ export component Player inherits Window {
                     TouchArea { mouse-cursor: pointer; clicked => { root.query = ""; root.action("search:"); input.focus(); } }
                 }
             }
-            if root.result-message != "" || (!root.library && root.query == ""): Text {
+            if (root.result-message != "" && root.result-message != "Chargement…" && root.result-message != "Recherche…") || (!root.library && root.query == ""): Text {
                 y: 54px; height: 200px; width: 268px; color: #ffffffbb; font-size: 14px;
                 horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
                 text: !root.library && root.query == "" ? "Recherche sur Spotify" : root.result-message;
             }
+            if root.result-message == "Chargement…" || root.result-message == "Recherche…": Spinner { x: 131px; y: 145px; active: true; }
             if root.result-message == "" && (root.library || root.query != ""): hits := Rectangle {
                 y: 77px; height: 196px; width: 280px; clip: true;
-                property <length> limit: max(0px,root.count * 52px + 28px - self.height);
+                property <length> limit: max(0px,root.count * 52px - self.height);
                 TouchArea { scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; } }
                 // Keep a small pool of rows around the viewport even in large libraries.
                 property <int> first: clamp(floor(root.result-scroll / 52px) - 4,0,max(0,root.count - 12));
@@ -543,38 +614,54 @@ export component Player inherits Window {
                     property <int> i: hits.first + slot;
                     property <Entry> song: root.results[root.row-index(i)];
                     property <bool> active: i == root.selected;
-                    property <length> size: active ? 68px : 40px;
-                    property <length> gap: i > root.selected ? 28px : 0px;
-                    animate size, gap { duration: root.rapid ? 95ms : 280ms; easing: cubic-bezier(0.18,0.84,0.26,1); }
-                    height: size + 12px; width: 280px;
-                    y: i * 52px + gap - root.result-scroll;
-                    border-radius: 13px; background: active ? #1ed76029 : transparent;
-                    border-width: 1px; border-color: active ? #1ed76099 : transparent;
+                    property <length> size: active || rowplay.has-hover ? 47px : 40px;
+                    animate size { duration: root.rapid ? 90ms : 190ms; easing: cubic-bezier(0.18,0.84,0.26,1); }
+                    height: 52px; width: 280px;
+                    y: i * 52px - root.result-scroll;
+                    border-radius: 13px; background: active ? #1ed76029 : rowplay.has-hover ? #ffffff18 : transparent;
+                    border-width: 1px; border-color: active ? #1ed76099 : rowplay.has-hover ? #ffffff33 : transparent;
                     animate background,border-color { duration: 200ms; }
-                    Rectangle { x: 7px; width: hit.size; height: hit.size; clip: true; border-radius: 8px; background: #ffffff12;
+                    Rectangle { x: 7px; y: (52px - hit.size) / 2; width: hit.size; height: hit.size; clip: true; border-radius: 8px; background: #ffffff12;
                         Text { text: "♫"; color: #fff9; horizontal-alignment: center; vertical-alignment: center; }
                         Image { source: root.category == 5 && song.key == "" ? root.collection-cover : song.art; width: parent.width; height: parent.height; image-fit: contain; }
                     }
-                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: parent.height/2 - 20px; height: 21px; text: song.title; color: white; font-weight: 600; font-size: 14px; overflow: elide; }
-                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: parent.height/2 + 2px; height: 18px; text: song.artist; color: #ffffffbb; font-size: 12px; overflow: elide; }
-                    rowplay := TouchArea { width: root.tracks-view ? 238px : 280px; mouse-cursor: pointer;
+                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: 5px; height: 21px; text: song.title; color: white; font-weight: 600; font-size: 14px; overflow: elide; }
+                    Text { x: hit.size + 16px; width: (root.tracks-view ? 216px : 255px) - hit.size; y: 27px; height: 18px; text: song.artist; color: #ffffffbb; font-size: 12px; overflow: elide; }
+                    rowplay := TouchArea { width: root.tracks-view ? 238px : 280px; height: 52px; mouse-cursor: pointer;
                         moved => { if self.has-hover && root.direction == 0 { root.selected = i; } }
-                        clicked => { root.submit(i,false); }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.selected = i; root.context-row = -1; }
+                            if root.tracks-view && e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.context-row = i; }
+                        }
+                        clicked => { root.context-row = -1; root.selected = i; root.submit(i,false); }
                         scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; }
                     }
-                    Rectangle { visible: root.tracks-view; x: 247px; width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: plus.has-hover ? #1ed760 : #fffc;
+                    Rectangle { visible: root.tracks-view; x: 247px; y: 14px; width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: plus.has-hover ? #1ed760 : #fffc;
                         Rectangle { x: 6px; y: 11px; width: 12px; height: 2px; border-radius: 1px; background: plus.has-hover ? #1ed760 : white; }
                         Rectangle { x: 11px; y: 6px; width: 2px; height: 12px; border-radius: 1px; background: plus.has-hover ? #1ed760 : white; }
                     }
-                    plus := TouchArea { enabled: root.tracks-view; x: 238px; width: 42px; mouse-cursor: pointer; accessible-role: button; accessible-label: "Lire ensuite " + song.title; clicked => { root.submit(i,true); }
+                    plus := TouchArea { enabled: root.tracks-view; x: 238px; width: 42px; height: 52px; mouse-cursor: pointer; accessible-role: button; accessible-label: "Lire ensuite " + song.title; clicked => { root.context-row = -1; root.selected = i; root.submit(i,true); }
                         scroll-event(e) => { root.result-scroll = clamp(root.result-scroll - e.delta-y,0px,hits.limit); return accept; }
                     }
                 }
+                if root.context-row >= 0 && root.tracks-view: Rectangle {
+                    x: 18px; y: clamp(root.context-row * 52px - root.result-scroll, 4px, 144px); width: 244px; height: 44px;
+                    border-radius: 12px; background: #202725; border-width: 1px; border-color: #ffffff4d;
+                    drop-shadow-color: #0008; drop-shadow-blur: 12px; drop-shadow-offset-y: 4px;
+                    Text { x: 14px; width: 216px; height: 44px; text: "Ajouter à la file d’attente"; color: white; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; accessible-role: button; accessible-label: "Ajouter à la file d’attente"; clicked => { let row = root.context-row; root.context-row = -1; root.selected = row; root.submit(row,true); } }
+                }
             }
             Rectangle { y: 278px; height: 1px; background: #ffffff25; }
-            Text { y: 281px; height: 29px; width: 280px; font-size: 12px; color: #ffffffcf; vertical-alignment: center; horizontal-alignment: center;
-                text: root.feedback != "" ? root.feedback : root.library && root.fetching ? "Chargement…" : root.library && root.retry-more ? "Réessayer le chargement" : root.filtering ? root.count + " / " + root.library-total + "   ·   ↵   Lire" : root.category >= 1 && root.category <= 3 ? "↑ ↓   Naviguer           ↵   Ouvrir" : "↑ ↓   Naviguer           ↵   Lire";
+            Text { x: 8px; y: 281px; height: 29px; width: 160px; font-size: 12px; color: #ffffffcf; vertical-alignment: center; horizontal-alignment: center;
+                text: root.feedback != "" ? root.feedback : root.library && root.fetching ? "" : root.library && root.retry-more ? "Réessayer le chargement" : root.filtering ? root.count + " / " + root.library-total : "↑ ↓   Naviguer";
                 TouchArea { enabled: root.library && root.retry-more; mouse-cursor: pointer; clicked => { root.more(); } }
+            }
+            if root.library && root.fetching && root.feedback == "": Spinner { x: 132px; y: 287px; active: true; }
+            if root.feedback == "" && !(root.library && (root.fetching || root.retry-more)): Rectangle {
+                x: 166px; y: 281px; width: 104px; height: 29px;
+                Image { x: 2px; y: 7px; width: 15px; height: 15px; source: @image-url("enter.svg"); colorize: #ffffffcf; }
+                Text { x: 21px; width: 81px; height: 29px; text: root.category >= 1 && root.category <= 3 ? "Ouvrir" : "Lire"; color: #ffffffcf; font-size: 12px; vertical-alignment: center; }
             }
         }
         Rectangle { x: 260px; y: 9px; width: 34px; height: 34px; border-radius: 17px; background: exitq.has-hover ? #fff3 : #ffffff12;
@@ -638,7 +725,7 @@ export component Player inherits Window {
                 Text { x: 65px; y: 32px; width: 180px; text: item.artist; font-size: 13px; color: #ffffffba; overflow: elide; }
                 row := TouchArea {
                     enabled: !root.settling;
-                    mouse-cursor: self.pressed ? move : pointer;
+                    mouse-cursor: pointer;
                     scroll-event(e) => { root.scroll-y = clamp(root.scroll-y - e.delta-y,0px,list.limit); return accept; }
                     moved => {
                         if self.pressed {

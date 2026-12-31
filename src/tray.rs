@@ -270,6 +270,13 @@ unsafe extern "system" fn callback(
         if msg == WM_NCPAINT {
             return 0;
         }
+        // Never let Windows paint an inactive native caption or border.
+        if msg == WM_NCACTIVATE {
+            return 1;
+        }
+        if msg == WM_NCCALCSIZE {
+            return 0;
+        }
         if msg == EVENT {
             match lp as u32 {
                 WM_LBUTTONUP => toggle(hwnd),

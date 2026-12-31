@@ -3,6 +3,7 @@ use super::*;
 pub enum Failure {
     Unauthorized,
     NoDevice,
+    PrivateAccess,
     Wait(Instant),
     Message(&'static str),
 }
@@ -134,16 +135,17 @@ fn library_page(
             format!("playlists/{id}/items")
         }
     };
+    let limit = if kind == "library" { 20 } else { 50 };
     let response = http
         .get(format!("https://api.spotify.com/v1/{endpoint}"))
-        .query("limit", "50")
-        .query("offset", (page * 50).to_string())
+        .query("limit", limit.to_string())
+        .query("offset", (page * limit).to_string())
         .header("Authorization", bearer)
         .call();
-    if response
-        .as_ref()
-        .is_ok_and(|r| matches!(r.status().as_u16(), 403 | 404))
-    {
+    if response.as_ref().is_ok_and(|r| r.status().as_u16() == 403) {
+        return Err(Failure::PrivateAccess);
+    }
+    if response.as_ref().is_ok_and(|r| r.status().as_u16() == 404) {
         return Err(Failure::Message(
             "Spotify ne donne pas accès à cette liste.",
         ));
@@ -153,7 +155,7 @@ fn library_page(
     let more = data["next"].is_string();
     let mut rows = library_rows(data, kind).ok_or(OFFLINE)?;
     for row in &mut rows {
-        row.position += page * 50;
+        row.position += page * limit;
     }
     Ok((rows, total, more))
 }
@@ -286,7 +288,13 @@ impl FollowUp {
 }
 
 fn playback_body(uri: &str, user: Option<&str>) -> Option<Value> {
-    if let Some((context, position, _)) = selection_context(uri) {
+    if let Some((context, position, track)) = selection_context(uri) {
+        // Connect may count unavailable playlist entries differently from the Web API.
+        if context.starts_with("spotify:playlist:") {
+            return Some(
+                serde_json::json!({"context_uri":context,"offset":{"uri":track},"position_ms":0}),
+            );
+        }
         let context = if context == "liked" {
             let id = user.filter(|s| !s.is_empty() && !s.contains(':'))?;
             format!("spotify:user:{id}:collection")
@@ -577,7 +585,8 @@ fn playlist_rows_and_playback() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].title, "Second");
     let payload = playback_body(&format!("{context}|{}|{uri}", rows[1].position), None).unwrap();
-    assert_eq!(payload["offset"]["position"], 2);
+    assert_eq!(rows[1].position, 2);
+    assert_eq!(payload["offset"]["uri"], uri);
     assert_eq!(payload["context_uri"], context);
     assert!(playback_body("invalid|invalid", None).is_none());
 }

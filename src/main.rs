@@ -89,6 +89,7 @@ fn status(ui: &slint::Weak<Player>, msg: &'static str) {
 }
 fn paint_checked(ui: &slint::Weak<Player>, pic: image::RgbImage, addr: String) {
     let haze = glass::haze(&pic);
+    let volume_glass = glass::lens(&pic, 178, 40, 20.);
     let lens = glass::lens(&pic, 232, 56, 28.);
     let sheet = glass::lens(&pic, 152, 189, 10.);
     let pill = glass::lens(&pic, 248, 68, 21.);
@@ -102,6 +103,7 @@ fn paint_checked(ui: &slint::Weak<Player>, pic: image::RgbImage, addr: String) {
             SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(haze.as_raw(), 124, 106),
         ));
         p.set_lens(glass::image(&lens));
+        p.set_volume_glass(glass::image(&volume_glass));
         p.set_sheet(glass::image(&sheet));
         p.set_pill(glass::image(&pill));
         p.set_tone(Color::from_rgb_u8(r, g, b));
@@ -413,6 +415,10 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                 };
                 let message = match result {
                     Err(search::Failure::NoDevice) => "Active Hover dans Spotify Connect",
+                    Err(search::Failure::PrivateAccess) => {
+                        update(&ui, |p| p.set_private_access_needed(true));
+                        "Autorise l’accès aux playlists privées Spotify"
+                    }
                     Err(search::Failure::Unauthorized) if !retried => {
                         retried = true;
                         access.clear();
@@ -425,6 +431,11 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                     }
                     Err(search::Failure::Message(m)) => m,
                     Ok(()) => {
+                        if action.starts_with("search:library")
+                            || action.starts_with("search:items:")
+                        {
+                            update(&ui, |p| p.set_private_access_needed(false));
+                        }
                         if action.starts_with("listen:") {
                             follow = search::FollowUp::from_command(&action);
                         }
@@ -456,12 +467,13 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                 virtuals.request = virtuals.index(&action);
                 action.clear();
             }
-            if action == "queue" && virtuals.active {
+            let advance_queue = action == "queue:advance";
+            if (action == "queue" || advance_queue) && virtuals.active {
                 action.clear();
                 update(&ui, |p| p.set_queue_message("".into()));
                 continue;
             }
-            if action == "queue" {
+            if action == "queue" || advance_queue {
                 if Instant::now() < next_allowed {
                     show_queue(&ui, vec![], "Patiente avant de réessayer");
                 } else {
@@ -484,7 +496,11 @@ fn worker(ui: slint::Weak<Player>, rx: Receiver<String>) {
                             match body.as_ref().and_then(queue_items) {
                                 Some(rows) => {
                                     snapshot = queue_order(body.as_ref().unwrap());
-                                    show_queue(&ui, rows, "")
+                                    if advance_queue {
+                                        show_queue_advance(&ui, rows, "");
+                                    } else {
+                                        show_queue(&ui, rows, "");
+                                    }
                                 }
                                 None => show_queue(&ui, vec![], "File indisponible"),
                             }
@@ -945,6 +961,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let player = ui.as_weak();
     let volume_tx = tx.clone();
     let send = slint::Timer::default();
+    let last_volume = std::rc::Rc::new(std::cell::Cell::new(None::<Instant>));
     let hide = slint::Timer::default();
     ui.on_wheel(move |delta| {
         let p = player.unwrap();
@@ -965,14 +982,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         p.set_volume(target);
         if !demo {
-            let tx = volume_tx.clone();
-            send.start(
-                slint::TimerMode::SingleShot,
-                Duration::from_millis(110),
-                move || {
-                    let _ = tx.send(format!("volume?volume_percent={target}"));
-                },
-            );
+            // Send the first tick immediately. Keep one fixed deadline for the
+            // newest value so continuous scrolling never postpones playback updates.
+            let interval = Duration::from_millis(150);
+            let wait = last_volume
+                .get()
+                .map_or(Duration::ZERO, |t| interval.saturating_sub(t.elapsed()));
+            if wait.is_zero() {
+                send.stop();
+                last_volume.set(Some(Instant::now()));
+                let _ = volume_tx.send(format!("volume?volume_percent={target}"));
+            } else if !send.running() {
+                let tx = volume_tx.clone();
+                let last = last_volume.clone();
+                let track = p.get_track();
+                let weak = p.as_weak();
+                send.start(slint::TimerMode::SingleShot, wait, move || {
+                    if let Some(p) = weak.upgrade()
+                        && p.get_track() == track
+                        && p.get_volume() >= 0
+                    {
+                        last.set(Some(Instant::now()));
+                        let _ = tx.send(format!("volume?volume_percent={}", p.get_volume()));
+                    }
+                });
+            }
         }
     });
     let list = ui.as_weak();
@@ -1000,6 +1034,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         p.set_entries(slint::ModelRc::new(slint::VecModel::from(rows)));
     });
     let debounce = slint::Timer::default();
+    let queue_refresh = slint::Timer::default();
     ui.on_action(move |a| {
         let p = weak.unwrap();
         match a.as_str() {
@@ -1033,6 +1068,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         p.set_authorizing(false);
                         if p.get_category() == 3 {
                             if ok {
+                                p.set_private_access_needed(false);
                                 p.invoke_action("library".into());
                             } else {
                                 p.set_feedback("Autorisation non obtenue".into());
@@ -1043,6 +1079,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "filter" => {
                 search::filter(&p);
+            }
+            a if a.starts_with("shuffle?state=") => {
+                let _ = tx.send(a.to_string());
+                if p.get_queue_open() && !p.get_searching() && !p.get_edited() {
+                    let sender = tx.clone();
+                    queue_refresh.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(500),
+                        move || {
+                            let _ = sender.send("queue".into());
+                        },
+                    );
+                }
             }
             "more" => {
                 let _ = tx.send(format!("search:{}", search::request_key(&p)));
@@ -1521,7 +1570,19 @@ fn thumbnail(agent: &ureq::Agent, key: &str) -> Option<image::RgbaImage> {
 fn show_queue(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
     show_rows(ui, rows, msg, None);
 }
+fn show_queue_advance(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str) {
+    show_rows_mode(ui, rows, msg, None, true);
+}
 fn show_rows(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str, query: Option<String>) {
+    show_rows_mode(ui, rows, msg, query, false);
+}
+fn show_rows_mode(
+    ui: &slint::Weak<Player>,
+    rows: Vec<Song>,
+    msg: &'static str,
+    query: Option<String>,
+    animate_queue: bool,
+) {
     use slint::Model;
     static SEARCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static GENERATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1613,10 +1674,23 @@ fn show_rows(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str, query
             search::filter(&p);
             return;
         }
-        p.set_entries(slint::ModelRc::new(slint::VecModel::from(entries)));
-        p.set_scroll_y(0.);
-        p.set_origin(-1);
-        p.set_queue_message(message.into());
+        if animate_queue
+            && p.get_queue_open()
+            && !p.get_edited()
+            && !entries.is_empty()
+            && p.get_entries().row_count() > 0
+        {
+            p.set_pending_entries(slint::ModelRc::new(slint::VecModel::from(entries)));
+            p.set_queue_message(message.into());
+            p.set_queue_advance_pending(true);
+        } else {
+            p.set_queue_advance_pending(false);
+            p.set_queue_advance(0.);
+            p.set_entries(slint::ModelRc::new(slint::VecModel::from(entries)));
+            p.set_scroll_y(0.);
+            p.set_origin(-1);
+            p.set_queue_message(message.into());
+        }
     });
     let weak = ui.clone();
     if keys.is_empty() {
@@ -1640,6 +1714,8 @@ fn show_rows(ui: &slint::Weak<Player>, rows: Vec<Song>, msg: &'static str, query
                     }
                     let entries = if searching {
                         p.get_results()
+                    } else if p.get_queue_advance_pending() {
+                        p.get_pending_entries()
                     } else {
                         p.get_entries()
                     };

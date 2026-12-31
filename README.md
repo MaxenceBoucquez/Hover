@@ -4,10 +4,9 @@
   <p><strong>Your music, one hover away.</strong></p>
   <p>Windows · macOS · Linux · Rust + Slint · French interface</p>
   <p><a href="#install">Install</a> · <a href="#connect-spotify">Connect Spotify</a> · <a href="#controls">Controls</a> · <a href="#how-the-queue-works">Queue</a></p>
-  <img src="docs/compact.png" width="248" alt="Compact player showing the cover, track and artist">
-  <p>Hover to expand. Move away to tuck it back into the corner.</p>
-  <img src="docs/queue.png" width="560" alt="Hover with the queue open beside the playback controls">
-  <p><sub>Offline demo with generated artwork and fictional tracks</sub></p>
+  <a href="docs/hover-demo.mp4"><img src="docs/hover-demo.gif" width="800" alt="Hover expands to show playback controls, volume, the next tracks and album search"></a>
+  <p><a href="docs/hover-demo.mp4"><strong>Watch the 16-second demo</strong></a> · MP4 · Silent</p>
+  <p><sub>Preview of the development build with Spotify catalog results and simulated playback.</sub></p>
 </div>
 
 Hover is an independent, always-on-top remote for Spotify Connect. Control the music on your PC, phone or speaker without switching windows. The player picks up colors from the album cover. On Windows it stays out of Alt+Tab. Search for tracks, albums and playlists, then browse a collection from the compact player.

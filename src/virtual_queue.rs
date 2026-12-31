@@ -171,9 +171,13 @@ impl VirtualQueue {
             if !uris.iter().all(|u| playable(u)) {
                 return Err(FAILED);
             }
-            let body = if let Some(plan)=self.follow_up(index).filter(|plan| plan.context != "liked"){
-serde_json::json!({"context_uri":plan.context,"offset":{"position":plan.position},"position_ms":0})
-}else{serde_json::json!({"uris":uris,"position_ms":0})}.to_string();
+            let body = match self.follow_up(index) {
+                Some(plan) if plan.context.starts_with("spotify:playlist:") =>
+                    serde_json::json!({"context_uri":plan.context,"offset":{"uri":plan.track},"position_ms":0}),
+                Some(plan) if plan.context != "liked" =>
+                    serde_json::json!({"context_uri":plan.context,"offset":{"position":plan.position},"position_ms":0}),
+                _ => serde_json::json!({"uris":uris,"position_ms":0}),
+            }.to_string();
             checked(
                 http.put(format!("{API}/play"))
                     .query("device_id", target)
